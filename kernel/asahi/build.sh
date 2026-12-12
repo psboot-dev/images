@@ -1,6 +1,6 @@
 #!/bin/bash
-# The Apple Silicon kernel as RPMs in an OCI image: Asahi's kernel with Fedora Asahi Remix's 16K config. Runs on
-# arm64. STAGING=<dir>: package that compiled tree instead of compiling.
+# The Apple Silicon kernel as RPMs and a .deb in an OCI image: Asahi's kernel with Fedora Asahi Remix's 16K config.
+# Runs on arm64. STAGING=<dir>: package that compiled tree instead of compiling.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -53,6 +53,13 @@ mkdir -p "$W/image/rpm"
     -e RPM_RELEASE="${RPM_RELEASE:-0.local}" -e SPEC=kernel-asahi.spec -e TARGET=aarch64 \
     -v "$KDIR:/src:ro" -v "$STAGING:/rootfs:ro" -v "$W/image/rpm:/out" \
     "$FEDORA_IMAGE" bash -c 'dnf -y -q install rpm-build >/dev/null && bash /src/rpm.sh /rootfs /out'
+
+echo "=== deb ==="
+mkdir -p "$W/image/deb"
+"$PODMAN" run --rm \
+    -e PLATFORM=asahi -e RELEASE="${RPM_RELEASE:-0.local}" \
+    -v "$KDIR:/src:ro" -v "$STAGING:/rootfs:ro" -v "$W/image/deb:/out" \
+    "${DEB_IMAGE:-docker.io/library/debian:trixie}" bash /src/deb.sh /rootfs /out
 
 echo "=== image $KERNEL_IMAGE:$KVER ==="
 "$PODMAN" build --platform linux/arm64 \
