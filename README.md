@@ -124,7 +124,8 @@ every run of the kernel workflow that succeeds (daily, and on pushes to
 main that touch the build), even when the kernel did not change. The
 `per_release` entries (BlueBuild) are built for the two newest Fedora
 releases as `:<release>`, the newest also as `:latest`; move on with
-`bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
+`bootc switch ghcr.io/<owner>/ps5-<name>:<release>`. An entry with a `tag`
+is built as `:<tag>` in place of `:latest` (`asahi-almalinux:10-kitten`).
 
 The PS5 layer (`Containerfile`, `build/`) swaps in the PS5 kernel and adds
 kernel arguments, warm reboot and the Wi-Fi/Bluetooth helpers. The PS5
@@ -257,7 +258,8 @@ Untested on real hardware.
 ## Apple Silicon
 
 The `asahi` entries of [`.github/images.json`](.github/images.json) (Bluefin LTS and its -dx image, AlmaLinux
-bootc and Atomic Desktop, BlueBuild's Fedora base images) are built for arm64 as `ghcr.io/<owner>/asahi-<name>`, for Macs that boot
+bootc (10 and Kitten 10) and Atomic Desktop, BlueBuild's Fedora base images) are built for arm64 as
+`ghcr.io/<owner>/asahi-<name>`, for Macs that boot
 [psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. That kernel
 (`kernel/asahi/`, `kernel-asahi*` and `asahi-platform` RPMs in `ghcr.io/<owner>/asahi-kernel`) is
 [Asahi Linux's](https://github.com/AsahiLinux/linux) at the tag and commit in `kernel/asahi/linux.rev`, with the 16K config of
