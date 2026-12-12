@@ -49,21 +49,24 @@ jobs:
             fi
           done
           [ -n "$runtime" ] || echo "::warning::no $image yet: the catalog names no runtime"
-          # Each disk image by its manifest's digest, as disks["<name>:<tag>"]; one not built yet is left out.
+          # An images entry's tag is its base's (bazzite:stable -> ps5-bazzite:stable).
+          up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
+          # Each disk image by its manifest's digest, as disks["<name>:<tag>"]; one not built yet is left out. The
+          # images entries' tags only, every tag of a per_release one.
           disks='{}'
-          while read -r platform name; do
+          while read -r platform name tags; do
             repo="ghcr.io/$owner/$platform-$name-disk"
-            for t in $(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null | jq -r '.Tags[]?'); do
+            for t in ${tags:-$(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null | jq -r '.Tags[]?')}; do
               skopeo inspect --raw "docker://$repo:$t" < /dev/null > disk.json 2>/dev/null || continue
               disks="$(jq -c --arg p "$platform" --arg k "$name:$t" \
                 --arg d "sha256:$(sha256sum < disk.json | cut -d' ' -f1)" '.[$p][$k] = $d' <<< "$disks")"
             done
-          done < <(jq -r 'to_entries[] | .key as $p | .value | (.images, .per_release)[]? | "\($p) \(.name)"' \
-            .github/images.json)
+          done < <(jq -r "$up"'to_entries[] | .key as $p | .value | (.images // [] | group_by(.name)[] |
+            "\($p) \(.[0].name) \(map(up) | join(" "))"), (.per_release[]? | "\($p) \(.name)")' .github/images.json)
           mkdir site
           cp .github/images.json site/images.json
-          jq --arg owner "$owner" --arg runtime "$runtime" --argjson disks "$disks" \
-            'with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + .)
+          jq --arg owner "$owner" --arg runtime "$runtime" --argjson disks "$disks" "$up"'
+            with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + . | .value.images[]? |= . + {tag: up})
              | if $runtime != "" then .ps5.runtime = $runtime else . end
              | . * ($disks | map_values({disks: .}))' \
             .github/images.json > site/catalog.json

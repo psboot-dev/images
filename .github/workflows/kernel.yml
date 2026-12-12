@@ -32,7 +32,7 @@ on:
         description: an experiment from a branch - push only ps5-kernel(-ogc):<tag>, never latest
         required: false
       images:
-        description: with tag, also build these images as <platform>-<name>:<tag> (comma-separated names, or all)
+        description: with tag, also build these images on it, as images' kernel_tag and only (comma-separated names, or all)
         required: false
       platform:
         description: build only this platform's kernels

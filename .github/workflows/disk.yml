@@ -32,7 +32,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq dosfstools e2fsprogs >/dev/null
-          case "$VARIANT" in *:*) ref="$VARIANT" ;; *) ref="$VARIANT:latest" ;; esac
+          # No tag: the images entry's, its base's (bazzite -> bazzite:stable), else latest.
+          tag="$(jq -r --arg n "$VARIANT" 'first(.ps5.images[] | select(.name == $n) | .base | sub(".*/"; "") |
+            if test(":") then sub(".*:"; "") else "latest" end) // "latest"' .github/images.json)"
+          case "$VARIANT" in *:*) ref="$VARIANT" ;; *) ref="$VARIANT:$tag" ;; esac
           name="ps5-${VARIANT//:/-}"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-$ref"

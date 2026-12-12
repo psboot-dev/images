@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       kernel_tag:
-        description: an experiment - build on <platform>-kernel(-ogc):<tag> and push only <platform>-<name>:<tag>, no disk image
+        description: an experiment - build on <platform>-kernel(-ogc):<tag> and push only <platform>-<name>:<tag> (:<base's tag>-<tag> but for latest), no disk image
         required: false
       only:
-        description: these images only (comma-separated names or <platform>-<name>s, or all)
+        description: these images only (comma-separated names or <platform>-<name>s, each with an optional :<base's tag>, or all)
         required: false
 
 # A new push to a pull request cancels its older run.
@@ -68,11 +68,11 @@ jobs:
           fi
           echo "parallel=$parallel" >> "$GITHUB_OUTPUT"
 
-          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists the ps5 ones too. tag: the image's, in
-          # place of latest.
-          variants="$(jq -c --arg k "$KERNEL_TAG" '[to_entries[] | .key as $p | .value.images[] | . + {platform: $p,
-            tag: (if .tag then .tag + (if $k != "" then "-" + $k else "" end) elif $k != "" then $k else "latest" end)}]' \
-            .github/images.json)"
+          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists the ps5 ones too. An image's tag is its
+          # base's (bazzite:stable -> ps5-bazzite:stable).
+          up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
+          variants="$(jq -c --arg k "$KERNEL_TAG" "$up"'[to_entries[] | .key as $p | .value.images[] | . + {platform: $p,
+            tag: (up as $t | if $k == "" then $t elif $t == "latest" then $k else "\($t)-\($k)" end)}]' .github/images.json)"
           per_release="$(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name) \(.base)"' .github/images.json)"
 
           # Bodhi also lists the previous release while it overlaps.
@@ -107,8 +107,8 @@ jobs:
             fi
           done
           if [ -n "$ONLY" ] && [ "$ONLY" != all ]; then
-            variants="$(jq -c --arg o "$ONLY" '[.[] | select((.name, "\(.platform)-\(.name)") |
-              IN($o | split(",") | .[] | gsub(" "; "")))]' <<<"$variants")"
+            variants="$(jq -c --arg o "$ONLY" "$up"'[.[] | up as $t | select(any((.name, "\(.platform)-\(.name)") |
+              (., "\(.):\($t)"); IN($o | split(",") | .[] | gsub(" "; ""))))]' <<<"$variants")"
           fi
           [ "$(jq length <<<"$variants")" -gt 0 ] || { echo "::error::no image named $ONLY"; exit 1; }
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"

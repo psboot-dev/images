@@ -111,21 +111,22 @@ booting without one and edits `cmdline.txt`; see
 [ps5-payload-manager](https://github.com/itsPLK/ps5-payload-manager) under
 Settings → Manage Sources. Its images are the `ps5` entry of this
 repository's [catalog](https://images.psboot.dev/catalog.json):
-`.github/images.json` with the names' prefix, the installer's runtime and
-each disk image's digest (`disks`, by `<name>:<tag>`, which the payload
-installs it by) per platform, on Pages (`.github/workflows/catalog.yml`,
-again after each run of the boot and images workflows).
+`.github/images.json` with the names' prefix, the `images` entries' tags,
+the installer's runtime and each disk image's digest (`disks`, by
+`<name>:<tag>`, which the payload installs it by) per platform, on Pages
+(`.github/workflows/catalog.yml`, again after each run of the boot and
+images workflows).
 
 ## Images
 
 Each `ps5` entry in [`.github/images.json`](.github/images.json) is built as
-`ghcr.io/<owner>/ps5-<name>:latest` from its `base`, all of them after
+`ghcr.io/<owner>/ps5-<name>:<tag>` from its `base`, with the base's tag
+(`ps5-bazzite:stable`, `ps5-almalinux:10`), all of them after
 every run of the kernel workflow that succeeds (daily, and on pushes to
 main that touch the build), even when the kernel did not change. The
 `per_release` entries (BlueBuild) are built for the two newest Fedora
 releases as `:<release>`, the newest also as `:latest`; move on with
-`bootc switch ghcr.io/<owner>/ps5-<name>:<release>`. An entry with a `tag`
-is built as `:<tag>` in place of `:latest` (`asahi-almalinux:10-kitten`).
+`bootc switch ghcr.io/<owner>/ps5-<name>:<release>`.
 
 The PS5 layer (`Containerfile`, `build/`) swaps in the PS5 kernel and adds
 kernel arguments, warm reboot and the Wi-Fi/Bluetooth helpers. The PS5
@@ -143,8 +144,8 @@ first user on the console before the display manager starts.
 ### Flash a USB drive
 
 ```sh
-oras pull ghcr.io/<owner>/ps5-bazzite-disk:latest
-zstd -d ps5-bazzite.img.zst
+oras pull ghcr.io/<owner>/ps5-bazzite-disk:stable
+zstd -d ps5-bazzite-stable.img.zst
 ```
 
 Every build pushes `ps5-<name>-disk` with the image's tags. The image
@@ -257,9 +258,9 @@ Untested on real hardware.
 
 ## Apple Silicon
 
-The `asahi` entries of [`.github/images.json`](.github/images.json) (Bluefin LTS and its -dx image, AlmaLinux
-bootc (10 and Kitten 10) and Atomic Desktop, BlueBuild's Fedora base images) are built for arm64 as
-`ghcr.io/<owner>/asahi-<name>`, for Macs that boot
+The `asahi` entries of [`.github/images.json`](.github/images.json) (`bluefin:lts` and `bluefin-dx:lts`, AlmaLinux
+bootc as `almalinux:10` and `almalinux:10-kitten`, Atomic Desktop, BlueBuild's Fedora base images) are built for arm64 as
+`ghcr.io/<owner>/asahi-<name>:<tag>`, for Macs that boot
 [psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. That kernel
 (`kernel/asahi/`, `kernel-asahi*` and `asahi-platform` RPMs in `ghcr.io/<owner>/asahi-kernel`) is
 [Asahi Linux's](https://github.com/AsahiLinux/linux) at the tag and commit in `kernel/asahi/linux.rev`, with the 16K config of
@@ -294,7 +295,7 @@ An Apple Silicon image, on arm64 Linux:
 ```sh
 sudo bash kernel/asahi/build.sh
 sudo podman build --build-arg PLATFORM=asahi --build-arg BASE_IMAGE=ghcr.io/ublue-os/bluefin:lts \
-    --build-arg KERNEL_IMAGE=localhost/asahi-kernel:latest -t asahi-bluefin-lts .
+    --build-arg KERNEL_IMAGE=localhost/asahi-kernel:latest -t asahi-bluefin:lts .
 ```
 
 ## Not done yet
