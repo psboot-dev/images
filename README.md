@@ -15,14 +15,14 @@ on any bootc system. Booting and installing are documented in each platform's ow
 
 [`.github/images.json`](.github/images.json) lists them by platform. Each `images` entry is built as
 `ghcr.io/<owner>/<platform>-<name>:<tag>` from its `base`, the tag being the base's (`latest` when the
-base has none): `ps5-bazzite:stable`, `asahi-almalinux:10-kitten`. Each push also gets a dated tag,
+base has none): `ps5-bazzite:stable`, `asahi-almalinux-base:10-kitten`. Each push also gets a dated tag,
 `<tag>-<YYYYMMDD>` (`<YYYYMMDD>` for `latest`). The `per_release` entries (BlueBuild's Fedora base
 images) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`.
 
 | Platform | `images` | `per_release` |
 |---|---|---|
-| `ps5` | `bazzite`, `bazzite-gnome`, `bazzite-deck`, `bazzite-deck-gnome`, `bazzite-dx`, `bazzite-dx-gnome`, `aurora`, `aurora-dx`, `bluefin`, `bluefin-dx` (`:stable`); `bluefin`, `bluefin-dx` (`:lts`); `almalinux:10`; `almalinux-gnome`, `almalinux-kde`, `almalinux-cosmic`, `arch`, `debian`, `alt-onyx` (`:latest`) | `fedora-base`, `fedora-silverblue`, `fedora-kinoite`, `fedora-cosmic` |
-| `asahi` | `bluefin`, `bluefin-dx` (`:lts`); `almalinux:10`, `almalinux:10-kitten`; `almalinux-gnome`, `almalinux-kde`, `almalinux-cosmic` (`:latest`) | the same four |
+| `ps5` | `bazzite`, `bazzite-gnome`, `bazzite-deck`, `bazzite-deck-gnome`, `bazzite-dx`, `bazzite-dx-gnome`, `aurora`, `aurora-dx`, `bluefin`, `bluefin-dx` (`:stable`); `bluefin`, `bluefin-dx` (`:lts`); `almalinux-base:10`, `almalinux-base:10-kitten`; `almalinux-gnome`, `almalinux-kde`, `almalinux-cosmic`, `arch`, `debian`, `alt-onyx` (`:latest`) | `fedora-base`, `fedora-silverblue`, `fedora-kinoite`, `fedora-cosmic` |
+| `asahi` | `bluefin`, `bluefin-dx` (`:lts`); `almalinux-base:10`, `almalinux-base:10-kitten`; `almalinux-gnome`, `almalinux-kde`, `almalinux-cosmic` (`:latest`) | the same four |
 
 The bases: Universal Blue (Bazzite, Aurora, Bluefin, Bluefin LTS), AlmaLinux (bootc and Atomic Desktop),
 BlueBuild, bootcrew (Arch), DaemonCores (Debian) and ALT Atomic (Onyx). An installed system moves to
