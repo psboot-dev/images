@@ -1,14 +1,14 @@
 name: catalog
 
 # The image lists by platform (ps5, asahi) on Pages (https://images.psboot.dev/catalog.json), the CATALOG
-# psboot-ps5's payload reads (its ps5 entry).
+# psboot-ps5's payload reads (its ps5 entry), and web/index.html, which shows them (https://images.psboot.dev/).
 
 on:
   push:
     branches: [main]
-    paths: [".github/images.json", ".github/workflows/catalog.yml"]
+    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml"]
   pull_request:
-    paths: [".github/images.json", ".github/workflows/catalog.yml"]
+    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml"]
   # After boot may have built a new runtime, and after images pushed disk images.
   workflow_run:
     workflows: [boot, images]
@@ -65,6 +65,7 @@ jobs:
             "\($p) \(.[0].name) \(map(up) | join(" "))"), (.per_release[]? | "\($p) \(.name)")' .github/images.json)
           mkdir site
           cp .github/images.json site/images.json
+          sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
           jq --arg owner "$owner" --arg runtime "$runtime" --argjson disks "$disks" "$up"'
             with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + . | .value.images[]? |= . + {tag: up})
              | if $runtime != "" then .ps5.runtime = $runtime else . end
@@ -86,7 +87,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}catalog.json
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

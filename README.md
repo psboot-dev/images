@@ -13,20 +13,14 @@ on any bootc system. Booting and installing are documented in each platform's ow
 
 ## Images
 
+[images.psboot.dev](https://images.psboot.dev/) lists the images built now, with their references.
 [`.github/images.json`](.github/images.json) lists them by platform. Each `images` entry is built as
 `ghcr.io/<owner>/<platform>-<name>:<tag>` from its `base`, the tag being the base's (`latest` when the
 base has none): `ps5-bazzite:stable`, `asahi-almalinux-base:10-kitten`. Each push also gets a dated tag,
 `<tag>-<YYYYMMDD>` (`<YYYYMMDD>` for `latest`). The `per_release` entries (BlueBuild's Fedora base
 images) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`.
-
-| Platform | `images` | `per_release` |
-|---|---|---|
-| `ps5` | `bazzite`, `bazzite-gnome`, `bazzite-deck`, `bazzite-deck-gnome`, `bazzite-dx`, `bazzite-dx-gnome`, `aurora`, `aurora-dx`, `bluefin`, `bluefin-dx` (`:stable`); `bluefin`, `bluefin-dx` (`:lts`); `almalinux-base:10`, `almalinux-base:10-kitten`; `almalinux-gnome`, `almalinux-kde`, `almalinux-cosmic`, `arch`, `debian`, `alt-onyx` (`:latest`) | `fedora-base`, `fedora-silverblue`, `fedora-kinoite`, `fedora-cosmic` |
-| `asahi` | `bluefin`, `bluefin-dx` (`:lts`); `almalinux-base:10`, `almalinux-base:10-kitten`; `almalinux-gnome`, `almalinux-kde`, `almalinux-cosmic` (`:latest`) | the same four |
-
-The bases: Universal Blue (Bazzite, Aurora, Bluefin, Bluefin LTS), AlmaLinux (bootc and Atomic Desktop),
-BlueBuild, bootcrew (Arch), DaemonCores (Debian) and ALT Atomic (Onyx). An installed system moves to
-another image or release with `sudo bootc switch ghcr.io/<owner>/<platform>-<name>:<tag>`.
+An installed system moves to another image or release with
+`sudo bootc switch ghcr.io/<owner>/<platform>-<name>:<tag>`.
 
 CI signs every pushed digest with cosign (keyless; the `.sig` tag format, the one containers/image
 reads). The images carry no policy that checks it.
@@ -81,8 +75,9 @@ with packages for its families (a job in [`kernel.yml`](.github/workflows/kernel
 ## Catalog
 
 The catalog workflow publishes `catalog.json` (and `images.json`) on Pages:
-[images.psboot.dev/catalog.json](https://images.psboot.dev/catalog.json). It is `.github/images.json`
-with, per platform:
+[images.psboot.dev/catalog.json](https://images.psboot.dev/catalog.json), shown by
+[images.psboot.dev](https://images.psboot.dev/) ([`web/index.html`](web/index.html)). It is
+`.github/images.json` with, per platform:
 
 - `prefix`: `ghcr.io/<owner>/<platform>-`;
 - each `images` entry's `tag`; `per_release` as it is;
@@ -108,8 +103,8 @@ psboot-ps5's payload reads the `ps5` entry and installs a disk image by its dige
   `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), with no disk image.
 - [`disk`](.github/workflows/disk.yml): by hand. One `ps5` disk image (`variant`, optional `size_mb`)
   as a workflow artifact, kept 7 days.
-- [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json`, after the boot and
-  images workflows on main, by hand. Publishes the catalog.
+- [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
+  after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
   `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/ps5-bootc-method`](crates/ps5-bootc-method),
   and installs through it with psboot-ps5's `ps5-install` at the pinned commit

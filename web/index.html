@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>psboot images</title>
+<style>
+  :root { --bg: #f6f7f9; --fg: #111827; --dim: #6b7280; --line: #d1d5db; --accent: #2563eb; --code: #eceef2; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --fg: #e5e7eb; --dim: #9ca3af; --line: #374151; --accent: #60a5fa; --code: #1a1d24; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 28px 0 4px; }
+  h2 small, h3 small { font-weight: normal; color: var(--dim); }
+  h3 { font-size: 15px; margin: 16px 0 4px; }
+  p { margin: 0 0 12px; color: var(--dim); }
+  a { color: var(--accent); }
+  nav { display: flex; gap: 16px; margin-bottom: 12px; }
+  code { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+  code.ref span { white-space: nowrap; }
+  td span > code.ref { background: var(--code); padding: 1px 4px; border-radius: 4px; user-select: all; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 600; color: var(--dim); font-size: 13px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .sub { color: var(--dim); }
+  td code.sub { display: block; }
+  button { font: 12px system-ui, sans-serif; margin-left: 6px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line);
+    background: none; color: var(--dim); cursor: pointer; vertical-align: 1px; }
+  button:hover { color: var(--accent); border-color: var(--accent); }
+  @media (max-width: 640px) {
+    thead { display: none; }
+    tr, td { display: block; }
+    tr { border-bottom: 1px solid var(--line); padding: 6px 0; }
+    td { border: 0; padding: 2px 0; }
+    td:empty { display: none; }
+    td:not(:first-child)::before { content: attr(data-label) ": "; color: var(--dim); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>psboot images</h1>
+  <p>The bootc images built now for the machines psboot boots. An installed system moves to one with
+    <code>sudo bootc switch &lt;image&gt;</code>; a disk image is pulled with <code>oras pull &lt;disk image&gt;</code>.</p>
+  <nav><a href="catalog.json">catalog.json</a><a href="@SOURCE@">Source</a></nav>
+  <div id="catalog"><p>Loading catalog.json.</p></div>
+  <noscript><p>This page needs JavaScript; the catalog itself is <a href="catalog.json">catalog.json</a>.</p></noscript>
+</main>
+<script>
+// Renders catalog.json as it is: platforms, images and disks come from it.
+const labels = { ps5: "PlayStation 5", asahi: "Apple Silicon" };
+const columns = ["Image", "Base", "Kernel", "Disk image"];
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  Object.assign(e, attrs);
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+
+// A reference breaks only after a "/".
+function code(text) {
+  return el("code", { className: "ref" }, ...text.split(/(?<=\/)/).flatMap((t) => [el("span", { textContent: t }), el("wbr")]));
+}
+
+function ref(text) {
+  const span = el("span", {}, code(text));
+  if (navigator.clipboard) {
+    const b = el("button", { type: "button", textContent: "Copy", title: "Copy " + text });
+    b.onclick = () => navigator.clipboard.writeText(text).then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); });
+    span.append(b);
+  }
+  return span;
+}
+
+function platform(key, p) {
+  const prefix = p.prefix || "", disks = p.disks || {}, cols = columns.filter((c) =>
+    c === "Kernel" ? (p.images || []).some((i) => i.kernel) : c !== "Disk image" || p.disks);
+  const row = (image, base, kernel, name, tag) => {
+    const digest = disks[name + ":" + tag];
+    const disk = digest ? el("span", {}, ref(prefix + name + "-disk:" + tag),
+      el("code", { className: "sub", textContent: digest.slice(0, 19), title: digest })) : el("span", { className: "sub", textContent: "none" });
+    const cells = { Image: image, Base: code(base), Kernel: kernel || null, "Disk image": disk };
+    return el("tr", {}, ...cols.map((c) => { const td = el("td", {}, cells[c]); td.dataset.label = c; return td; }));
+  };
+  const table = (rows) => el("table", {}, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", { textContent: c })))),
+    el("tbody", {}, ...rows));
+
+  const out = [el("h2", {}, (labels[key] || key) + " ", el("small", { textContent: key }))];
+  if (p.runtime) out.push(el("p", {}, "Installer runtime: ", el("code", { textContent: p.runtime })));
+  if (p.images && p.images.length)
+    out.push(table(p.images.map((i) => row(ref(prefix + i.name + ":" + i.tag), i.base, i.kernel, i.name, i.tag))));
+  if (p.per_release && p.per_release.length) {
+    out.push(el("h3", {}, "Per Fedora release"),
+      el("p", { textContent: "Built for each Fedora release as :<release>, the newest also as :latest." }));
+    out.push(table(p.per_release.flatMap((i) => {
+      // The tags with a disk image, newest first; none: the entry's name with :<release>.
+      const tags = Object.keys(disks).filter((k) => k.slice(0, k.lastIndexOf(":")) === i.name)
+        .map((k) => k.slice(k.lastIndexOf(":") + 1))
+        .sort((a, b) => (b === "latest") - (a === "latest") || b.localeCompare(a, undefined, { numeric: true }));
+      return tags.length ? tags.map((t) => row(ref(prefix + i.name + ":" + t), i.base, "", i.name, t))
+        : [row(code(prefix + i.name + ":<release>"), i.base, "", i.name)];
+    })));
+  }
+  return el("section", {}, ...out);
+}
+
+fetch("catalog.json")
+  .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+  .then((c) => document.getElementById("catalog").replaceChildren(...Object.entries(c).map(([k, p]) => platform(k, p))))
+  .catch((e) => document.getElementById("catalog").replaceChildren(el("p", { textContent: "Could not load catalog.json: " + e.message })));
+</script>
+</body>
+</html>
