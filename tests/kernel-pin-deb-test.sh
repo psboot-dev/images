@@ -15,6 +15,8 @@ STOCK=6.12.9-ia
 echo "=== fake kernel tree ==="
 fake_kernel "$W"
 RELEASE=1 bash "$ROOT/kernel/deb.sh" "$W/rootfs" "$W/ps5" >/dev/null
+# arm64: its fields only, from the same tree.
+PLATFORM=asahi RELEASE=1 bash "$ROOT/kernel/deb.sh" "$W/rootfs" "$W/asahi" >/dev/null
 
 echo "=== stand-in packages ==="
 mkdir -p "$W/repo"
@@ -53,6 +55,13 @@ apt_refused() { # <package> <installed after>: not installed, for linux-ps5's co
     ! apt-get -qq install -y "$1" >"$W/$1.log" 2>&1 &&
         grep -q 'linux-ps5.* Conflicts' "$W/$1.log" && [ "$(fakes)" = "$2" ]
 }
+
+asahi_fields() {
+    local f=("$W"/asahi/linux-asahi_*_arm64.deb)
+    [ "$(dpkg-deb -f "${f[0]}" Package Architecture)" = $'Package: linux-asahi\nArchitecture: arm64' ] &&
+        dpkg-deb -f "${f[0]}" Conflicts | grep -q '^daemoncores-kernel, linux-image-arm64, linux-image-arm64-16k,'
+}
+check "linux-asahi is for arm64 and conflicts with Debian's arm64 kernels" asahi_fields
 
 echo "=== build-time swap ==="
 apt-get -qq install -y linux-image-ia-x64v1 linux-modules-gpu needs-linux-image >/dev/null

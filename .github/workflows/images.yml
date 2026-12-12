@@ -175,9 +175,9 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             family="$(sudo podman run --rm -v "$PWD/build/family.sh:/family.sh:ro" "$base" sh /family.sh)"
             if [ "$family" != rpm ]; then
-              sudo podman build --target "$family" --build-arg KERNEL_IMAGE="$kernel" \
-                -t localhost/ps5-kernel-pr -f kernel/Containerfile.repack kernel
-              kernel=localhost/ps5-kernel-pr
+              sudo podman build --target "$family" --build-arg KERNEL_IMAGE="$kernel" --build-arg PLATFORM="$PLATFORM" \
+                -t "localhost/$PLATFORM-kernel-pr" -f kernel/Containerfile.repack kernel
+              kernel="localhost/$PLATFORM-kernel-pr"
             fi
           fi
           sudo podman build \
@@ -204,11 +204,11 @@ jobs:
             exit 0
           fi
           if sudo podman run --rm "$IMAGE:latest" test -f /var/lib/dpkg/status; then
-            sudo podman run --rm "$IMAGE:latest" dpkg -s linux-ps5 | head -n 3
+            sudo podman run --rm "$IMAGE:latest" dpkg -s "linux-$PLATFORM" | head -n 3
             out="$(sudo podman run --rm "$IMAGE:latest" bash -c \
-              'apt-get -qq update; apt-get install -y --no-install-recommends linux-image-amd64' 2>&1 || true)"
+              'apt-get -qq update; apt-get install -y --no-install-recommends "linux-image-$(dpkg --print-architecture)"' 2>&1 || true)"
             echo "$out"
-            echo "$out" | grep -q 'linux-ps5.* Conflicts'
+            echo "$out" | grep -q "linux-$PLATFORM.* Conflicts"
             exit 0
           fi
           if sudo podman run --rm "$IMAGE:latest" test -f /etc/altlinux-release; then
