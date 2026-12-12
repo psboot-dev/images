@@ -157,6 +157,9 @@ The layer ([`build/ps5/`](build/ps5)) adds:
   `boot-complete.target`; warm reboots by kexec into stage-1 (`ps5-warm-reboot.service`);
   `ps5-grow-root.service`; Bluetooth pairings from stage-1 and udev rules for the M.2 SSD's GPT and the
   Bluetooth chips.
+- no suspend or hibernation ([`50-ps5.conf`](build/ps5/rootfs/usr/lib/systemd/sleep.conf.d/50-ps5.conf)):
+  the PS5 does not wake up from it, so logind refuses it whatever asks (a TV turned off, an idle timer, the
+  power menu).
 
 How these behave at boot (boot counting, reboots, the menu, `cmdline.txt`) is in
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5).
