@@ -41,10 +41,11 @@ changes as little as it can:
 - One kernel stays in `/usr/lib/modules`, dracut makes the initramfs (with bootc's module where the base
   has it), and the build fails if bootc, ostree or dracut went missing.
 
-The platform's packages (`kernel-<platform>*` and `<platform>-platform` RPMs, `linux-ps5` on Arch and
-Debian, `kernel-image-ps5` on ALT) conflict with every other kernel, so the package manager never
-pulls the stock one back in; the images workflow checks that on each image. The kernel starts SELinux,
-as Fedora and EL expect; Debian images add an `lsm=` kernel argument that starts AppArmor instead.
+The platform's packages (`kernel-<platform>*` and `<platform>-platform` RPMs, `linux-ps5` on Arch,
+`linux-<platform>` on Debian, `kernel-image-ps5` on ALT) conflict with every other kernel, so the package
+manager never pulls the stock one back in; the images workflow checks that on each image. The kernel starts
+SELinux, as Fedora and EL expect; Debian images add an `lsm=` kernel argument that starts AppArmor instead
+where the kernel has it (`asahi-kernel` does not).
 
 A desktop with its own first-boot setup (gnome-initial-setup, plasma-setup) asks for the first user;
 else Anaconda's `initial-setup` does on Fedora and EL bases, and systemd-homed on the console, before
@@ -189,18 +190,19 @@ The images are the same for every model. Stage-1 passes the PS5 Pro's GPU firmwa
 
 The `asahi` images are built for arm64, for Macs that boot
 [psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. That
-kernel comes as `kernel-asahi*` and `asahi-platform` RPMs in `ghcr.io/<owner>/asahi-kernel`. The layer
-([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora and EL bases only) adds Asahi's userspace
-from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi repository): `dracut-asahi` (the
-firmware the Asahi installer put on the ESP), `speakersafetyd`, and where they install `asahi-audio`,
-`tiny-dfr`, `asahi-battery` and `update-m1n1`. `update-m1n1` is set to make the ESP's `m1n1/boot.bin`
-of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
+kernel comes as `kernel-asahi*` and `asahi-platform` RPMs and a `linux-asahi` .deb in
+`ghcr.io/<owner>/asahi-kernel`. The layer ([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
+and Debian bases) adds Asahi's userspace from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi
+repository; Debian: `asahi-scripts` from backports): `dracut-asahi` (the firmware the Asahi installer put on
+the ESP; on Debian in `asahi-scripts`), `speakersafetyd`, and where they install `asahi-audio`, `tiny-dfr`,
+`asahi-battery` and `update-m1n1` (both in `asahi-scripts` on Debian). `update-m1n1` is set to make the
+ESP's `m1n1/boot.bin` of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
 [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)) and the image's device trees. Nothing
 runs it on an upgrade: after one that changed the kernel or that commit, run `sudo update-m1n1` and
 reboot.
 
-These images are unofficial: they are not made, supported or endorsed by Asahi Linux, Fedora Asahi Remix
-or Universal Blue. Report problems here, not to them.
+These images are unofficial: they are not made, supported or endorsed by Asahi Linux, Fedora Asahi Remix,
+Debian or Universal Blue. Report problems here, not to them.
 
 ## Not done yet
 
@@ -218,7 +220,8 @@ This repository only packages other people's work:
   [contributors](https://github.com/ps5-linux/ps5-linux-loader#credits)): the kernel patches, the
   kernel-builder and helpers, the IW620 driver.
 - [Asahi Linux](https://asahilinux.org/) and [Fedora Asahi Remix](https://fedora-asahi-remix.org/): the
-  Apple Silicon kernel, its config and the Mac userspace.
+  Apple Silicon kernel, its config and the Mac userspace; Debian's
+  [Bananas team](https://salsa.debian.org/bananas-team): that userspace on Debian.
 - [Universal Blue](https://universal-blue.org/), [Fedora](https://fedoraproject.org/), CentOS,
   [AlmaLinux](https://almalinux.org/), [BlueBuild](https://github.com/blue-build),
   [bootcrew](https://github.com/bootcrew/mono), [DaemonCores](https://github.com/DaemonCores),

@@ -1,10 +1,10 @@
 # shellcheck shell=bash
 # Apple Silicon Macs: what Fedora Asahi Remix adds for the hardware, from the base's repositories (EL: EPEL and
-# CentOS Hyperscale's Asahi repository). update-m1n1 makes the ESP's m1n1/boot.bin of psboot-asahi's m1n1 and
-# U-Boot and this image's device trees.
+# CentOS Hyperscale's Asahi repository; Debian: its backports). update-m1n1 makes the ESP's m1n1/boot.bin of
+# psboot-asahi's m1n1 and U-Boot and this image's device trees.
 
 # shellcheck disable=SC2034 # read by build.sh
-PLATFORM_FAMILIES=(rpm)
+PLATFORM_FAMILIES=(rpm deb)
 
 # CentOS Hyperscale SIG's Asahi packages for EL (CentOS Stream, AlmaLinux), for the build only.
 el_asahi_repo() {
@@ -49,9 +49,8 @@ export GZIP=-n
 EOF
 }
 
-platform_setup() {
+rpm_packages() {
     local p
-    . /etc/os-release
     [ "${ID:-}" = fedora ] || el_asahi_repo
     # dracut-asahi: the ESP's firmware (Wi-Fi, Bluetooth, trackpad; the Asahi installer put it there) in the
     # initramfs. speakersafetyd: the kernel keeps the speakers quiet without it.
@@ -66,10 +65,29 @@ platform_setup() {
         echo "::warning::update-m1n1 does not install on ${ID:-} ${VERSION_ID:-}"
     fi
     rm -f /etc/yum.repos.d/hyperscale-asahi.repo
+}
+
+# Debian's asahi-scripts has dracut-asahi's module, asahi-battery's charge limit and update-m1n1; the module since
+# 20250713, which trixie has in backports only (debian-bootc enables them).
+deb_packages() {
+    local p
+    apt_install "asahi-scripts/${VERSION_CODENAME:-}-backports" speakersafetyd ||
+        apt_install asahi-scripts speakersafetyd
+    [ -f /usr/lib/dracut/modules.d/99asahi-firmware/module-setup.sh ] ||
+        { echo "asahi-scripts $(dpkg-query -W -f '${Version}' asahi-scripts) has no dracut module" >&2; exit 1; }
+    for p in asahi-audio tiny-dfr; do
+        apt_install "$p" || echo "::warning::$p does not install on ${ID:-} ${VERSION_ID:-}"
+    done
+    psboot_asahi_boot /usr/lib/psboot-asahi
+}
+
+platform_setup() {
+    . /etc/os-release
+    "${FAMILY}_packages"
     systemctl enable speakersafetyd.service
     # dracut-asahi mounts the firmware here.
     mkdir -p /usr/lib/firmware/vendor
-    compgen -G '/usr/lib64/dri/asahi_dri.so' >/dev/null ||
+    compgen -G '/usr/lib64/dri/asahi_dri.so' >/dev/null || compgen -G '/usr/lib/*/dri/asahi_dri.so' >/dev/null ||
         echo "::warning::no Asahi GPU driver in Mesa: software rendering"
 
     # shellcheck disable=SC2034 # read by build.sh
