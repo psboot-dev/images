@@ -67,10 +67,35 @@ rpm_packages() {
     rm -f /etc/yum.repos.d/hyperscale-asahi.repo
 }
 
+# Mesa has the Asahi GPU driver from backports on (trixie's has none): pinned there for a desktop layered on later,
+# upgraded if the base has it. The build fails when apt's libgl1-mesa-dri lacks the driver.
+deb_mesa() {
+    local d mesa
+    # Backports are 100 and lose to the release's 500; at 500 too the newer version, theirs, wins (never a downgrade).
+    cat > /etc/apt/preferences.d/psboot-asahi-mesa <<EOF
+Package: src:mesa
+Pin: release n=${VERSION_CODENAME:-}-backports
+Pin-Priority: 500
+EOF
+    apt-get update || echo "::warning::apt-get update failed; checking what it fetched"
+    d="$(mktemp -d)"
+    if ! (cd "$d" && apt-get download libgl1-mesa-dri) ||
+       ! dpkg-deb -c "$d"/*.deb | grep '/dri/asahi_dri\.so$' >/dev/null; then
+        echo "libgl1-mesa-dri $(apt-cache policy libgl1-mesa-dri | sed -n 's/^ *Candidate: //p') has no asahi_dri.so:" \
+            "is ${VERSION_CODENAME:-}-backports' Mesa there and pinned?" >&2
+        exit 1
+    fi
+    rm -rf "$d"
+    mapfile -t mesa < <(dpkg-query -W -f '${db:Status-Abbrev} ${source:Package} ${binary:Package}\n' |
+        awk '$1 == "ii" && $2 == "mesa" { print $3 }')
+    [ ${#mesa[@]} -eq 0 ] || apt-get install -y --no-install-recommends "${mesa[@]}"
+}
+
 # Debian's asahi-scripts has dracut-asahi's module, asahi-battery's charge limit and update-m1n1; the module since
 # 20250713, which trixie has in backports only (debian-bootc enables them).
 deb_packages() {
     local p
+    deb_mesa
     apt_install "asahi-scripts/${VERSION_CODENAME:-}-backports" speakersafetyd ||
         apt_install asahi-scripts speakersafetyd
     [ -f /usr/lib/dracut/modules.d/99asahi-firmware/module-setup.sh ] ||
@@ -87,7 +112,9 @@ platform_setup() {
     systemctl enable speakersafetyd.service
     # dracut-asahi mounts the firmware here.
     mkdir -p /usr/lib/firmware/vendor
+    # Debian with no Mesa: deb_mesa checked that apt's has the driver.
     compgen -G '/usr/lib64/dri/asahi_dri.so' >/dev/null || compgen -G '/usr/lib/*/dri/asahi_dri.so' >/dev/null ||
+        { [ "$FAMILY" = deb ] && ! dpkg -s libgl1-mesa-dri >/dev/null 2>&1; } ||
         echo "::warning::no Asahi GPU driver in Mesa: software rendering"
 
     # shellcheck disable=SC2034 # read by build.sh
