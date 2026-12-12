@@ -80,7 +80,7 @@ EOF
     apt-get update || echo "::warning::apt-get update failed; checking what it fetched"
     d="$(mktemp -d)"
     if ! (cd "$d" && apt-get download libgl1-mesa-dri) ||
-       ! dpkg-deb -c "$d"/*.deb | grep '/dri/asahi_dri\.so$' >/dev/null; then
+       ! dpkg-deb -c "$d"/*.deb | grep '/dri/asahi_dri\.so\( -> \|$\)' >/dev/null; then
         echo "libgl1-mesa-dri $(apt-cache policy libgl1-mesa-dri | sed -n 's/^ *Candidate: //p') has no asahi_dri.so:" \
             "is ${VERSION_CODENAME:-}-backports' Mesa there and pinned?" >&2
         exit 1
