@@ -44,8 +44,8 @@ changes as little as it can:
 The platform's packages (`kernel-<platform>*` and `<platform>-platform` RPMs, `linux-ps5` on Arch,
 `linux-<platform>` on Debian, `kernel-image-ps5` on ALT) conflict with every other kernel, so the package
 manager never pulls the stock one back in; the images workflow checks that on each image. The kernel starts
-SELinux, as Fedora and EL expect; Debian images add an `lsm=` kernel argument that starts AppArmor instead
-where the kernel has it (`asahi-kernel` does not).
+SELinux, as Fedora and EL expect; Debian images add an `lsm=` kernel argument that starts AppArmor instead,
+which both kernels build in.
 
 A desktop with its own first-boot setup (gnome-initial-setup, plasma-setup) asks for the first user;
 else Anaconda's `initial-setup` does on Fedora and EL bases, and systemd-homed on the console, before
