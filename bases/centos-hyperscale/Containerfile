@@ -1,0 +1,62 @@
+# CentOS Stream 10 with the CentOS Hyperscale SIG's repositories, spin release and kernel.
+FROM quay.io/centos-bootc/centos-bootc:stream10 AS centos-hyperscale
+
+RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
+set -eux
+dnf -y install dnf-plugins-core epel-release centos-release-hyperscale centos-release-hyperscale-spin \
+    centos-release-hyperscale-experimental centos-release-hyperscale-kernel
+dnf config-manager --set-enabled crb
+dnf -y swap centos-stream-release centos-stream-spin-hyperscale-release
+old="$(rpm -q kernel-core --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n')"
+dnf -y distro-sync
+# One kernel: the Hyperscale one.
+new="$(rpm -q kernel-core --qf '%{BUILDTIME} %{VERSION}-%{RELEASE}.%{ARCH}\n' | sort -n | tail -n 1 | cut -d' ' -f2)"
+stale="$(rpm -qa 'kernel*' | grep -F "$old" || true)"
+[ "$new" = "$old" ] || [ -z "$stale" ] || dnf -y remove --setopt=protect_running_kernel=False $stale
+kver="$(ls /usr/lib/modules)"
+[ "$(echo "$kver" | wc -l)" = 1 ]
+[ -f "/usr/lib/modules/$kver/initramfs.img" ] ||
+    dracut --no-hostonly --reproducible --kver "$kver" -f "/usr/lib/modules/$kver/initramfs.img"
+dnf clean all
+rm -rf /var/log/dnf* /var/lib/dnf
+EOT
+
+LABEL containers.bootc=1
+RUN bootc container lint
+
+# The Hyperscale spin's desktops, as its KIWI descriptions build them (releng/kiwi-descriptions, c10s,
+# components/desktop-environments.xml): DesktopCommon, then GNOME-Desktop or KDE-Desktop. EL 10 has
+# no gnome-apps group.
+FROM centos-hyperscale AS _desktop
+RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
+set -eux
+dnf -y install centos-backgrounds mesa-dri-drivers mesa-vulkan-drivers plymouth-system-theme \
+    @desktop-accessibility @internet-browser @input-methods @fonts @multimedia @networkmanager-submodules \
+    @hardware-support @print-client @guest-desktop-agents @standard
+systemctl set-default graphical.target
+dnf clean all
+rm -rf /var/log/dnf* /var/lib/dnf
+EOT
+
+FROM _desktop AS centos-hyperscale-gnome
+RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
+set -eux
+dnf -y install @gnome-desktop @workstation-product
+systemctl enable gdm
+dnf clean all
+rm -rf /var/log/dnf* /var/lib/dnf
+EOT
+RUN bootc container lint
+
+FROM _desktop AS centos-hyperscale-kde
+RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
+set -eux
+dnf -y install --exclude=gnome-disk-utility,system-config-printer \
+    @kde-desktop @kde-apps @kde-media @kde-spin-initial-setup fuse3
+for dm in plasmalogin sddm; do
+    if [ -e "/usr/lib/systemd/system/$dm.service" ]; then systemctl enable "$dm"; break; fi
+done
+dnf clean all
+rm -rf /var/log/dnf* /var/lib/dnf
+EOT
+RUN bootc container lint

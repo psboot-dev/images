@@ -21,6 +21,10 @@ base has none): `ps5-bazzite:stable`, `asahi-almalinux-base:10-kitten`. Each pus
 tag names, adds the base repository's tags that match it and are then the very manifest built on (no dated
 ones): `ps5-almalinux-base:10` is also `:10.3` until upstream's `10` moves on. The `per_release` entries
 (BlueBuild's Fedora base images) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`.
+Bases nobody publishes are made here: each stage of a [`bases/`](bases) Containerfile becomes
+`ghcr.io/<owner>/<name>-bootc:<tag>` for amd64 and arm64, bootable on its own too.
+`centos-hyperscale-bootc:stream10` is CentOS Stream 10 with the CentOS Hyperscale SIG's repositories,
+spin release and kernel; `centos-hyperscale-gnome-bootc` and `-kde-bootc` add the spin's desktops.
 An installed system moves to another image or release with
 `sudo bootc switch ghcr.io/<owner>/<platform>-<name>:<tag>`.
 
@@ -115,7 +119,8 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   (build and check, no push), by hand. Builds the images, checks the kernel pin and the first-user prompt,
   pushes and signs. After the daily kernel run it builds every image; after a push, and on a pull request,
   only the images its files reach: `build/<platform>/` that platform's, `build/family-<family>.sh` that
-  family's, a new or changed `images.json` entry that entry, anything else shared (`Containerfile`,
+  family's, a new or changed `images.json` entry that entry, a `bases/<dir>/` the images on its bases,
+  anything else shared (`Containerfile`,
   `build/build.sh`, this workflow) all of them. A push's files are those since kernel's last successful
   push or daily run on main, and it also builds the images on each kernel the run pushed. The others keep
   their tags until the daily run.
@@ -123,6 +128,10 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
   `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), and `psboot_ps5` builds the
   `ps5` images with another `psboot-ps5`'s `rootfs.tar`, pushed only with `kernel_tag`.
+- [`bases`](.github/workflows/bases.yml): daily, on pushes to main that touch [`bases/`](bases), on
+  pull requests (build only), by hand. Builds each base for amd64 and arm64, pushes `:<tag>-<arch>`, then
+  the `:<tag>` and `:<tag>-<YYYYMMDD>` manifest, signed. images builds on a base from `bases/` itself on
+  pull requests, and until the base is on ghcr.io.
 - [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds

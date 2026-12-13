@@ -1,0 +1,111 @@
+name: bases
+
+# Base images made here: each `FROM ... AS <name>` stage of bases/<dir>/Containerfile becomes
+# ghcr.io/<owner>/<name>-bootc:<tag> for amd64 and arm64. images builds entries on them; a pull request's
+# images build makes its base from bases/ itself.
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  push:
+    branches: [main]
+    paths: [bases/**, .github/workflows/bases.yml]
+  pull_request:
+    paths: [bases/**, .github/workflows/bases.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: bases-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.dir }}:${{ matrix.tag }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dir: centos-hyperscale, tag: stream10, arch: amd64 }
+          - { dir: centos-hyperscale, tag: stream10, arch: arm64 }
+    env:
+      DIR: bases/${{ matrix.dir }}
+      TAG: ${{ matrix.tag }}-${{ matrix.arch }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Tools
+        run: command -v podman >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq podman; }
+      # One stage failing does not hold back the others; the job still fails at the end.
+      - name: Build
+        run: |
+          for name in $(sed -n 's/^FROM .* AS \([a-z0-9-]*\)$/\1/p' "$DIR/Containerfile"); do
+            if sudo podman build --pull=newer --target "$name" \
+                --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+                --label "org.opencontainers.image.title=$name-bootc" \
+                --label "dev.psboot.images.run=$GITHUB_RUN_ID" \
+                -t "localhost/$name" "$DIR"; then
+              sudo podman run --rm "localhost/$name" sh -c '. /etc/os-release; echo "$PRETTY_NAME $VARIANT"; ls /usr/lib/modules'
+              sudo podman images "localhost/$name"
+              echo "$name" >> "$RUNNER_TEMP/built"
+            else
+              echo "::error::$name did not build"
+              echo "$name" >> "$RUNNER_TEMP/failed"
+            fi
+          done
+      - name: Push
+        if: github.event_name != 'pull_request'
+        run: |
+          [ -s "$RUNNER_TEMP/built" ] || exit 0
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          while read -r name; do
+            sudo podman push "localhost/$name" "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name-bootc:$TAG"
+          done < "$RUNNER_TEMP/built"
+      - name: Result
+        run: '! cat "$RUNNER_TEMP/failed" 2>/dev/null'
+
+  manifest:
+    needs: build
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    name: ${{ matrix.dir }}:${{ matrix.tag }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { dir: centos-hyperscale, tag: stream10 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Manifest, push and sign
+        env:
+          DIR: bases/${{ matrix.dir }}
+          TAG: ${{ matrix.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+          for name in $(sed -n 's/^FROM .* AS \([a-z0-9-]*\)$/\1/p' "$DIR/Containerfile"); do
+            image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name-bootc"
+            # Only a stage this run built for both architectures.
+            for a in amd64 arm64; do
+              sudo skopeo inspect "docker://$image:$TAG-$a" 2>/dev/null |
+                jq -e --arg r "$GITHUB_RUN_ID" '.Labels["dev.psboot.images.run"] == $r' >/dev/null || continue 2
+            done
+            sudo podman manifest create "localhost/$name"
+            for a in amd64 arm64; do sudo podman manifest add "localhost/$name" "docker://$image:$TAG-$a"; done
+            for t in "$TAG" "$TAG-$(date -u +%Y%m%d)"; do
+              sudo podman manifest push --all --digestfile "$RUNNER_TEMP/digest" "localhost/$name" "docker://$image:$t"
+            done
+            cosign sign --yes --new-bundle-format=false --use-signing-config=false "$image@$(cat "$RUNNER_TEMP/digest")"
+          done

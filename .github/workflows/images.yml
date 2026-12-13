@@ -34,7 +34,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: Containerfile|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
+      paths: Containerfile|bases/*|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
 
   variants:
     needs: changes
@@ -107,9 +107,9 @@ jobs:
           fi
           # A pull request builds the images its files reach: a platform's directory its platform's images, a
           # family's script that family's (by name: build.sh finds the family in the image), an images.json entry
-          # that entry; anything else shared, all. So does a push to main, from kernel's last successful push or
-          # nightly run there, and with the images on each kernel it pushed. The nightly run, a dispatch and a
-          # dispatch on the branch with only=all build them all.
+          # that entry, a bases/ directory the images on its stages; anything else shared, all. So does a push to
+          # main, from kernel's last successful push or nightly run there, and with the images on each kernel it
+          # pushed. The nightly run, a dispatch and a dispatch on the branch with only=all build them all.
           base= files= kernels=()
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             base="$BASE_SHA"
@@ -127,7 +127,7 @@ jobs:
             fi
           fi
           if [ -n "$base" ]; then
-            all=false platforms=() families=()
+            all=false platforms=() families=() bases=()
             while read -r f; do
               case $f in
                 *.md) ;;
@@ -139,6 +139,7 @@ jobs:
                 kernel/pacman.sh) families+=(pacman) ;;
                 kernel/rpm.sh | kernel/kernel-image-ps5.spec) families+=(alt) ;;
                 kernel/package.sh | kernel/Containerfile.repack) families+=(deb pacman alt) ;;
+                bases/*/*) bases+=($(sed -n 's/^FROM .* AS \([a-z0-9-]*\)$/\1-bootc/p' "$(dirname "$f")/Containerfile" 2>/dev/null || true)) ;;
                 .github/images.json) ;;
                 Containerfile | build/* | .github/workflows/images.yml) all=true ;;
               esac
@@ -155,11 +156,12 @@ jobs:
               variants="$(jq -c --argjson c "$changed" --args "$fam"'[.[] | select(
                 (.platform | IN($ARGS.positional[0] | split(" ")[])) or (fam | IN($ARGS.positional[1] | split(" ")[])) or
                 (.kernel // .platform | IN($ARGS.positional[2] | split(" ")[])) or
+                (.base | sub(":.*"; "") | split("/") | last | IN($ARGS.positional[3] | split(" ")[])) or
                 (. as $v | any($c[]; .platform == $v.platform and .name == $v.name and
                   (.base == $v.base or (.base | test(":") | not)))))]' \
-                "${platforms[*]}" "${families[*]}" "${kernels[*]}" <<<"$variants")"
+                "${platforms[*]}" "${families[*]}" "${kernels[*]}" "${bases[*]}" <<<"$variants")"
               echo "Changes since $base reach: platforms ${platforms[*]:-none}, families ${families[*]:-none}," \
-                "kernels ${kernels[*]:-none}, entries $changed"
+                "kernels ${kernels[*]:-none}, bases ${bases[*]:-none}, entries $changed"
             fi
           fi
           reached="$(jq length <<<"$variants")"
@@ -249,6 +251,16 @@ jobs:
             [ "$GITHUB_EVENT_NAME" = pull_request ] ||
               sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
             base="$mirror"
+          fi
+          # A base made here (bases.yml), a stage of bases/*/Containerfile, is built from it on a pull request
+          # and until it is on ghcr.io.
+          name="${BASE#"ghcr.io/$owner/"}"
+          name="${name%%:*}"
+          dir="$(grep -lx "FROM .* AS ${name%-bootc}" bases/*/Containerfile 2>/dev/null | head -n 1 || true)"
+          if [ "${BASE#"ghcr.io/$owner/"}" != "$BASE" ] && [ -n "$dir" ] &&
+             { [ "$GITHUB_EVENT_NAME" = pull_request ] || ! sudo skopeo inspect --raw "docker://$BASE" >/dev/null 2>&1; }; then
+            sudo podman build --target "${name%-bootc}" -t localhost/base "$(dirname "$dir")"
+            base=localhost/base
           fi
           kernel="ghcr.io/$owner/$PLATFORM-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
           # A new kernel flavor has no image until kernel has run on main.
