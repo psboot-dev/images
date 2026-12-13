@@ -13,11 +13,12 @@
       { "name": "bluefin-dx",         "base": "ghcr.io/ublue-os/bluefin-dx:stable" },
       { "name": "bluefin",            "base": "ghcr.io/ublue-os/bluefin:lts" },
       { "name": "bluefin-dx",         "base": "ghcr.io/ublue-os/bluefin-dx:lts" },
-      { "name": "almalinux-base",     "base": "quay.io/almalinuxorg/almalinux-bootc:10" },
+      { "name": "almalinux-base",     "base": "quay.io/almalinuxorg/almalinux-bootc:10",           "aliases": "latest|[0-9]+\\.[0-9]+" },
+      { "name": "almalinux-base",     "base": "quay.io/almalinuxorg/almalinux-bootc:9",            "aliases": "latest|[0-9]+\\.[0-9]+" },
       { "name": "almalinux-base",     "base": "quay.io/almalinuxorg/almalinux-bootc:10-kitten" },
-      { "name": "almalinux-gnome",    "base": "quay.io/almalinuxorg/atomic-desktop-gnome:latest" },
-      { "name": "almalinux-kde",      "base": "quay.io/almalinuxorg/atomic-desktop-kde:latest" },
-      { "name": "almalinux-cosmic",   "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest" },
+      { "name": "almalinux-gnome",    "base": "quay.io/almalinuxorg/atomic-desktop-gnome:latest",  "aliases": "[0-9]+(\\.[0-9]+)?" },
+      { "name": "almalinux-kde",      "base": "quay.io/almalinuxorg/atomic-desktop-kde:latest",    "aliases": "[0-9]+(\\.[0-9]+)?" },
+      { "name": "almalinux-cosmic",   "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest", "aliases": "[0-9]+(\\.[0-9]+)?" },
       { "name": "arch",               "base": "ghcr.io/bootcrew/arch-bootc:latest" },
       { "name": "debian",             "base": "ghcr.io/daemoncores/debian-bootc:latest" },
       { "name": "alt-onyx",           "base": "altlinux.space/alt-atomic/onyx/stable:latest" }
@@ -33,11 +34,11 @@
     "images": [
       { "name": "bluefin",          "base": "ghcr.io/ublue-os/bluefin:lts" },
       { "name": "bluefin-dx",       "base": "ghcr.io/ublue-os/bluefin-dx:lts" },
-      { "name": "almalinux-base",   "base": "quay.io/almalinuxorg/almalinux-bootc:10" },
+      { "name": "almalinux-base",   "base": "quay.io/almalinuxorg/almalinux-bootc:10",           "aliases": "latest|[0-9]+\\.[0-9]+" },
       { "name": "almalinux-base",   "base": "quay.io/almalinuxorg/almalinux-bootc:10-kitten" },
-      { "name": "almalinux-gnome",  "base": "quay.io/almalinuxorg/atomic-desktop-gnome:latest" },
-      { "name": "almalinux-kde",    "base": "quay.io/almalinuxorg/atomic-desktop-kde:latest" },
-      { "name": "almalinux-cosmic", "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest" },
+      { "name": "almalinux-gnome",  "base": "quay.io/almalinuxorg/atomic-desktop-gnome:latest",  "aliases": "[0-9]+(\\.[0-9]+)?" },
+      { "name": "almalinux-kde",    "base": "quay.io/almalinuxorg/atomic-desktop-kde:latest",    "aliases": "[0-9]+(\\.[0-9]+)?" },
+      { "name": "almalinux-cosmic", "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest", "aliases": "[0-9]+(\\.[0-9]+)?" },
       { "name": "debian",           "base": "ghcr.io/daemoncores/debian-bootc:latest" }
     ],
     "per_release": [

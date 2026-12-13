@@ -17,8 +17,10 @@ on any bootc system. Booting and installing are documented in each platform's ow
 [`.github/images.json`](.github/images.json) lists them by platform. Each `images` entry is built as
 `ghcr.io/<owner>/<platform>-<name>:<tag>` from its `base`, the tag being the base's (`latest` when the
 base has none): `ps5-bazzite:stable`, `asahi-almalinux-base:10-kitten`. Each push also gets a dated tag,
-`<tag>-<YYYYMMDD>` (`<YYYYMMDD>` for `latest`). The `per_release` entries (BlueBuild's Fedora base
-images) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`.
+`<tag>-<YYYYMMDD>` (`<YYYYMMDD>` for `latest`). An entry's `aliases`, an extended regular expression of whole
+tag names, adds the base repository's tags that match it and are then the very manifest built on (no dated
+ones): `ps5-almalinux-base:10` is also `:10.3` until upstream's `10` moves on. The `per_release` entries
+(BlueBuild's Fedora base images) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`.
 An installed system moves to another image or release with
 `sudo bootc switch ghcr.io/<owner>/<platform>-<name>:<tag>`.
 
@@ -81,7 +83,8 @@ The catalog workflow publishes `catalog.json` (and `images.json`) on Pages:
 `.github/images.json` with, per platform:
 
 - `prefix`: `ghcr.io/<owner>/<platform>-`;
-- each `images` entry's `tag`; `per_release` as it is;
+- each `images` entry's `tag`, and its `aliases`: those of its image's tags now the same manifest, version-sorted;
+  `per_release` as it is;
 - `runtime`: the installer's runtime, `ghcr.io/<owner>/ps5-install-runtime` by digest (`ps5` only);
 - `disks`: each disk image's manifest digest by `<name>:<tag>`, every tag of a `per_release` one
   (`ps5` only, for now the only platform with disk images).

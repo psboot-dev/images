@@ -63,11 +63,26 @@ jobs:
             done
           done < <(jq -r "$up"'to_entries[] | .key as $p | .value | (.images // [] | group_by(.name)[] |
             "\($p) \(.[0].name) \(map(up) | join(" "))"), (.per_release[]? | "\($p) \(.name)")' .github/images.json)
+          # An images entry's aliases: its image's tags that match them and are now the manifest :<tag> is (as
+          # aliases["<platform>"]["<name>:<tag>"], version-sorted); an image not pushed yet has none.
+          aliases='{}'
+          while read -r platform name tag re; do
+            repo="ghcr.io/$owner/$platform-$name"
+            skopeo inspect --raw "docker://$repo:$tag" < /dev/null > image.json 2>/dev/null || continue
+            live="$(for t in $(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null | jq -r '.Tags[]?' |
+                grep -xE "$re" | grep -vxE '(.*-)?[0-9]{8}' | grep -vxF "$tag"); do
+              skopeo inspect --raw "docker://$repo:$t" < /dev/null 2>/dev/null | cmp -s - image.json && echo "$t"
+            done | sort -V)"
+            [ -z "$live" ] || aliases="$(jq -c --arg p "$platform" --arg k "$name:$tag" --arg l "$live" \
+              '.[$p][$k] = ($l | split("\n"))' <<< "$aliases")"
+          done < <(jq -r "$up"'to_entries[] | .key as $p | .value.images[]? | select(.aliases) |
+            "\($p) \(.name) \(up) \(.aliases)"' .github/images.json)
           mkdir site
           cp .github/images.json site/images.json
           sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
-          jq --arg owner "$owner" --arg runtime "$runtime" --argjson disks "$disks" "$up"'
-            with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + . | .value.images[]? |= . + {tag: up})
+          jq --arg owner "$owner" --arg runtime "$runtime" --argjson disks "$disks" --argjson aliases "$aliases" "$up"'
+            with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + . | .value.images[]? |= (. + {tag: up}
+              | $aliases[$k]["\(.name):\(.tag)"] as $a | del(.aliases) + if $a then {aliases: $a} else {} end))
              | if $runtime != "" then .ps5.runtime = $runtime else . end
              | . * ($disks | map_values({disks: .}))' \
             .github/images.json > site/catalog.json
