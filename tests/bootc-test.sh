@@ -5,8 +5,8 @@
 # convert: an M.2 SSD's ext4 on ostree without the ESP to btrfs on composefs,
 # back to ostree and to ext4, again, finished, to ostree on btrfs, back, and again.
 # convert-usb: a USB drive's ext4 on ostree to composefs, back, again, and finished; the image needs
-# /usr/lib/ps5boot, whose psboot goes back on the FAT.
-# With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also gives the installed disk's entry its tries.
+# /usr/lib/psboot, whose psboot goes back on the FAT.
+# With PSBOOT_PS5_TESTS=<psboot-ps5's test binary>, ostree also gives the installed disk's entry its tries.
 # Usage: sudo env PS5_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install with test-hooks> ostree|composefs|convert|convert-usb <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
@@ -46,13 +46,13 @@ if [ "$BACKEND" = ostree ]; then
     deploy="$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"
     ls "$deploy"/usr/lib/modules/*/vmlinuz
     getfattr -n security.selinux "$deploy/usr/bin/bash" | grep -q system_u
-    if [ -n "${PS5BOOT_TESTS:-}" ]; then
+    if [ -n "${PSBOOT_PS5_TESTS:-}" ]; then
         # Boot counting on it, mounted as ostree mounts /sysroot and, from 2026.1, /boot: read-only, on a
-        # file system that is not. `ps5boot load` gives the entry its tries; the image's own ostree still
+        # file system that is not. `psboot-ps5 load` gives the entry its tries; the image's own ostree still
         # reads the deployment. Taking the counter off is `psbootctl bless good`'s, which psboot tests.
         mount -o remount,bind,ro "$W/m"
-        export PS5BOOT_INSTALLED="$W/m"
-        "$PS5BOOT_TESTS" --exact count::tests::installed_load
+        export PSBOOT_PS5_INSTALLED="$W/m"
+        "$PSBOOT_PS5_TESTS" --exact count::tests::installed_load
         ls "$W"/m/boot/loader/entries/*+3.conf
         mount --bind "$W/m" "$deploy/sysroot"
         # ostree reads the boot id.

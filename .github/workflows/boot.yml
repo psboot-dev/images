@@ -1,8 +1,8 @@
 name: boot
 
 # ps5-install-runtime (where ps5-install runs crates/bootc-method) and bootc installs through it, with psboot-ps5's
-# ps5-install and ps5boot's tests from its ps5boot:test-<commit>, at the commit build/ps5/psboot-ps5.rev pins. The
-# boot files are psboot-ps5's ps5boot.
+# ps5-install and the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at the commit
+# build/ps5/psboot-ps5.rev pins. The boot files are psboot-ps5's, from its psboot-ps5:<commit>.
 
 on:
   push:
@@ -145,16 +145,16 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
-          # ps5-install (with its test-hooks feature's PS5_INSTALL_ overrides) and ps5boot's tests (for boot
-          # counting on the installed disk): ps5boot's test-<commit>, at the commit build/ps5/psboot-ps5.rev pins.
+          # ps5-install (with its test-hooks feature's PS5_INSTALL_ overrides) and psboot-ps5's tests (for boot
+          # counting on the installed disk): psboot-ps5's test-<commit>, at the commit build/ps5/psboot-ps5.rev pins.
           read -r url rev < build/ps5/psboot-ps5.rev
           owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
-          ps5test="ghcr.io/$owner/ps5boot:test-${rev::12}"
+          ps5test="ghcr.io/$owner/psboot-ps5:test-${rev::12}"
           mkdir -p work/psboot-ps5-test
           sudo podman artifact pull "$ps5test"
           sudo podman artifact extract "$ps5test" work/psboot-ps5-test
           # An artifact's files keep no mode.
-          sudo chmod 0755 work/psboot-ps5-test/ps5-install work/psboot-ps5-test/ps5boot-tests
+          sudo chmod 0755 work/psboot-ps5-test/ps5-install work/psboot-ps5-test/psboot-ps5-tests
           # A small bootc image with systemd-boot, which the composefs backend installs.
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-test:fedora-bootc-45-systemd-boot"
           if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
@@ -164,23 +164,23 @@ jobs:
             sudo podman push "$image"
           fi
           if [ "$BACKEND" = convert-usb ]; then
-            # The USB drive's FAT gets psboot from the image: psboot-ps5's ps5boot, at the commit psboot-ps5.rev pins.
-            ps5boot="ghcr.io/$owner/ps5boot:${rev::12}"
+            # The USB drive's FAT gets psboot from the image: psboot-ps5's artifact, at the commit psboot-ps5.rev pins.
+            artifact="ghcr.io/$owner/psboot-ps5:${rev::12}"
             image+="-psboot-${rev::12}"
             if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
-              mkdir -p work/ps5boot/usr/lib/ps5boot
-              sudo podman artifact pull "$ps5boot"
-              sudo podman artifact extract "$ps5boot" work/ps5boot
-              sudo mv work/ps5boot/psboot.efi work/ps5boot/uboot-shim work/ps5boot/usr/lib/ps5boot/
-              printf 'FROM %s\nCOPY usr/lib/ps5boot /usr/lib/ps5boot\n' "${image%-psboot-*}" |
-                sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - work/ps5boot
+              mkdir -p work/psboot-ps5/usr/lib/psboot
+              sudo podman artifact pull "$artifact"
+              sudo podman artifact extract "$artifact" work/psboot-ps5
+              sudo mv work/psboot-ps5/psboot.efi work/psboot-ps5/uboot-shim work/psboot-ps5/usr/lib/psboot/
+              printf 'FROM %s\nCOPY usr/lib/psboot /usr/lib/psboot\n' "${image%-psboot-*}" |
+                sudo podman build -q -t "$image" --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -f - work/psboot-ps5
               echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
               sudo podman push "$image"
             fi
           fi
           tests=
-          [ "$BACKEND" != ostree ] || tests=work/psboot-ps5-test/ps5boot-tests
-          sudo env PS5_INSTALL_RUNTIME="$RUNTIME" PS5BOOT_TESTS="$tests" \
+          [ "$BACKEND" != ostree ] || tests=work/psboot-ps5-test/psboot-ps5-tests
+          sudo env PS5_INSTALL_RUNTIME="$RUNTIME" PSBOOT_PS5_TESTS="$tests" \
             bash tests/bootc-test.sh work/psboot-ps5-test/ps5-install "$BACKEND" "$image"
 
   # !cancelled(): a superseded run ends cancelled, not failed.

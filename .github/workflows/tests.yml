@@ -63,7 +63,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: psboot-ps5.rev pins a psboot-ps5 commit whose ps5boot and its tests are on ghcr.io
+      - name: psboot-ps5.rev pins a psboot-ps5 commit whose artifact and its tests are on ghcr.io
         run: |
           f=build/ps5/psboot-ps5.rev
           read -r url rev rest < "$f"
@@ -74,8 +74,8 @@ jobs:
           fi
           owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
           for t in "${rev::12}" "test-${rev::12}"; do
-            skopeo inspect --raw "docker://ghcr.io/$owner/ps5boot:$t" >/dev/null ||
-              { echo "::error::no ghcr.io/$owner/ps5boot:$t: psboot-ps5's boot publishes it for its main's commits"; exit 1; }
+            skopeo inspect --raw "docker://ghcr.io/$owner/psboot-ps5:$t" >/dev/null ||
+              { echo "::error::no ghcr.io/$owner/psboot-ps5:$t: psboot-ps5's boot publishes it for its main's commits"; exit 1; }
           done
           echo "psboot-ps5 $rev"
 
