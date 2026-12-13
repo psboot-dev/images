@@ -278,6 +278,19 @@ jobs:
           [ "$layouts" = 2 ]
           umount "$W/m"
           rm -rf "$W/skopeo"
+          # Its live files, for psboot's Try Linux…, made from the layers stored: the kernel, the modules the live
+          # /init loads, the root as squashfs.
+          PSBOOT_INSTALL_CATALOG="$W/catalog.json" "$BIN" store "$IMAGE" --to "$store" --live </dev/null
+          mount -o ro "$store" "$W/m"
+          live="$(echo "$W"/m/psboot/images/test-*/live)"
+          ls -l "$live"
+          cat "$live/live.txt"
+          grep -qx "digest=$digest" "$live/live.txt"
+          [ -s "$live/vmlinuz" ] && [ -s "$live/modules.cpio" ] && [ ! -e "$live.part" ]
+          for s in $(sed -n 's/^squashfs=//p' "$live/live.txt"); do
+              [ "$(head -c 4 "$live/$s")" = hsqs ]
+          done
+          umount "$W/m"
           # Only lo, down: nothing reaches a registry.
           offline() { unshare --net "$@" </dev/null; }
           [ "$(offline ip -o link | wc -l)" = 1 ]
