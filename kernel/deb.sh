@@ -1,7 +1,23 @@
 #!/bin/bash
-# The linux-ps5 .deb from repack.sh's output: the same files as the pacman package.
-# Usage: deb.sh <rootfs> <out-dir>   Env: RELEASE (default: 0.local)
+# The linux-<platform> .deb from a kernel tree: repack.sh's output (the same files as the pacman package) or
+# kernel/asahi's. Usage: deb.sh <rootfs> <out-dir>   Env: PLATFORM (default: ps5), RELEASE (default: 0.local)
 set -euo pipefail
+
+# Conflicts: Debian's kernel metapackages for the architecture.
+case "${PLATFORM:=ps5}" in
+    ps5)
+        ARCH=amd64
+        STOCK="linux-image-amd64, linux-image-cloud-amd64, linux-image-rt-amd64, linux-headers-amd64"
+        ABOUT="with the PlayStation 5 patches, helpers and psboot"
+        ;;
+    asahi)
+        ARCH=arm64
+        STOCK="linux-image-arm64, linux-image-arm64-16k, linux-image-cloud-arm64, linux-image-rt-arm64"
+        STOCK+=", linux-headers-arm64, linux-headers-arm64-16k"
+        ABOUT="for Apple Silicon Macs: Asahi Linux's, with Fedora Asahi Remix's 16K config"
+        ;;
+    *) echo "deb.sh: no .deb for $PLATFORM" >&2; exit 1 ;;
+esac
 
 # shellcheck source=kernel/package.sh
 . "$(dirname "$0")/package.sh"
@@ -21,16 +37,16 @@ if [ -d "$T/etc" ]; then
     (cd "$T" && find etc -type f | sort | sed 's#^#/#') > "$T/DEBIAN/conffiles"
 fi
 cat > "$T/DEBIAN/control" <<EOF
-Package: linux-ps5
+Package: linux-$PLATFORM
 Version: $VERSION
-Architecture: amd64
+Architecture: $ARCH
 Maintainer: psboot
 Section: kernel
 Priority: optional
 Protected: yes
 Installed-Size: $(du -sk --exclude=DEBIAN "$T" | cut -f1)
 Provides: linux-image, linux-image-$KVER
-Conflicts: daemoncores-kernel, linux-image-amd64, linux-image-cloud-amd64, linux-image-rt-amd64, linux-headers-amd64
-Description: Linux $KVER with the PlayStation 5 patches, helpers and psboot
+Conflicts: daemoncores-kernel, $STOCK
+Description: Linux $KVER $ABOUT
 EOF
-dpkg-deb --root-owner-group -Zxz -b "$T" "$OUT/linux-ps5_${VERSION}_amd64.deb"
+dpkg-deb --root-owner-group -Zxz -b "$T" "$OUT/linux-${PLATFORM}_${VERSION}_$ARCH.deb"

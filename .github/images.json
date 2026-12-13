@@ -37,7 +37,8 @@
       { "name": "almalinux-base",   "base": "quay.io/almalinuxorg/almalinux-bootc:10-kitten" },
       { "name": "almalinux-gnome",  "base": "quay.io/almalinuxorg/atomic-desktop-gnome:latest" },
       { "name": "almalinux-kde",    "base": "quay.io/almalinuxorg/atomic-desktop-kde:latest" },
-      { "name": "almalinux-cosmic", "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest" }
+      { "name": "almalinux-cosmic", "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest" },
+      { "name": "debian",           "base": "ghcr.io/daemoncores/debian-bootc:latest" }
     ],
     "per_release": [
       { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },
