@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "build/ps5/psboot-ps5.rev", "build/family-alt.sh", "build/added.sh", "build/empty-run-tmp.sh", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "build/ps5/psboot-ps5.rev", "build/asahi/psboot-asahi.rev", "build/family-alt.sh", "build/added.sh", "build/empty-run-tmp.sh", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -76,6 +76,26 @@ jobs:
               { echo "::error::no ghcr.io/$owner/psboot-ps5:$t: psboot-ps5's boot publishes it for its main's commits"; exit 1; }
           done
           echo "psboot-ps5 $rev"
+      - name: psboot-asahi.rev pins a psboot-asahi commit whose artifact is on ghcr.io, and whose psboot's has psboot-install
+        run: |
+          f=build/asahi/psboot-asahi.rev
+          read -r url rev rest < "$f"
+          if [ "$(wc -l < "$f")" != 1 ] || [ -n "$rest" ] ||
+             ! [[ $url =~ ^https://github\.com/[^/]+/psboot-asahi$ && $rev =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$f is not one line: https://github.com/<owner>/psboot-asahi <commit>"
+            exit 1
+          fi
+          owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
+          skopeo inspect --raw "docker://ghcr.io/$owner/psboot-asahi:${rev::12}" >/dev/null ||
+            { echo "::error::no ghcr.io/$owner/psboot-asahi:${rev::12}: psboot-asahi's pages publishes it for its main's commits"; exit 1; }
+          # install (asahi)'s psboot-install: psboot's, at the commit psboot-asahi's psboot.rev pins.
+          git init -q work/psboot-asahi
+          git -C work/psboot-asahi fetch -q --depth 1 "$url" "$rev"
+          psboot="$(git -C work/psboot-asahi show FETCH_HEAD:psboot.rev)"
+          skopeo inspect --raw "docker://ghcr.io/$owner/psboot:${psboot::12}" |
+            jq -e '[.layers[].annotations["org.opencontainers.image.title"]] | index("psboot-install-aarch64")' >/dev/null ||
+            { echo "::error::no psboot-install-aarch64 in ghcr.io/$owner/psboot:${psboot::12}: psboot's CI publishes it for its main's commits"; exit 1; }
+          echo "psboot-asahi $rev, psboot $psboot"
 
   tests-ok:
     if: always()

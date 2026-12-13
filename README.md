@@ -136,8 +136,9 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   arm64 runtime in the free space of a loop disk standing in for a Mac's, and removes it again
   ([`tests/asahi-install-test.sh`](tests/asahi-install-test.sh)).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
-  package family, `cargo test`, and that `build/ps5/psboot-ps5.rev`
-  pins a commit with `psboot-ps5` and its `test-<commit>` on ghcr.io.
+  package family, `cargo test`, that `build/ps5/psboot-ps5.rev`
+  pins a commit with `psboot-ps5` and its `test-<commit>` on ghcr.io, and that `build/asahi/psboot-asahi.rev` pins
+  a commit with `psboot-asahi` on ghcr.io whose `psboot.rev` names a `psboot` there with `psboot-install-aarch64`.
 - [`bump`](.github/workflows/bump.yml): daily, by hand. The `psboot-ps5-bump` pull request moves
   `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `psboot-ps5` on ghcr.io, and starts
   tests and boot on its branch; the `psboot-asahi-bump` pull request moves
