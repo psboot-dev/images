@@ -69,8 +69,8 @@ bumped by hand. The ps5 kernel image also carries psboot-ps5's boot files (`ps5b
 ### A new platform
 
 A platform needs `build/<platform>/platform.sh`, a kernel image `ghcr.io/<owner>/<platform>-kernel`
-with packages for its families (a job in [`kernel.yml`](.github/workflows/kernel.yml)), an entry in
-`.github/images.json`, and a runner for its architecture in
+with packages for its families (a flavor of the kernel job in [`kernel.yml`](.github/workflows/kernel.yml)),
+an entry in `.github/images.json`, and a runner for its architecture in
 [`images.yml`](.github/workflows/images.yml).
 
 ## Catalog
