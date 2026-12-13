@@ -11,10 +11,10 @@ use std::process::exit;
 use sys::Res;
 
 /// The method contract this method speaks, which the installer names in METHOD_CONTRACT.
-const CONTRACT: &str = "1";
+const CONTRACT: &str = "2";
 
 const USAGE: &str = "\
-The images' bootc install method, which an installer runs in its runtime (method contract 1).
+The images' bootc install method, which an installer runs in its runtime (method contract 2).
 
 Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which names the drive's devices):
   convert DRIVE [--filesystem FS] [--backend BACKEND] [--source oci:DIR] [IMAGE]
