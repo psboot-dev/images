@@ -1,4 +1,4 @@
-# The images' runtime for ps5-install: its method (crates/bootc-method) runs mkfs and bootc install for every root
+# The images' runtime for psboot-install's installers (ps5-install): its method (crates/bootc-method) runs mkfs and bootc install for every root
 # (ext4, btrfs, xfs; ostree or composefs), and converting a root in place. Built from the repository's root.
 FROM docker.io/library/rust:1.100.1-alpine3.24 AS method
 RUN apk add --no-cache musl-dev
@@ -15,4 +15,4 @@ RUN dnf -y install --setopt=install_weak_deps=False bootc selinux-policy-targete
     dnf clean all && rm -rf /var/cache/* /var/log/* /usr/share/doc /usr/share/man /usr/share/locale
 # bootc reads ostree's settings from where it runs: Fedora's bootc images'.
 COPY runtime/prepare-root.conf /usr/lib/ostree/prepare-root.conf
-COPY --from=method /method /usr/libexec/ps5-install/method
+COPY --from=method /method /usr/libexec/psboot-install/method

@@ -1,6 +1,7 @@
-//! The images' bootc install method, at /usr/libexec/ps5-install/method in the runtime (runtime/): an installer
-//! (psboot-ps5's ps5-install) runs it chrooted there, by the method contract in psboot-ps5's README, for every root
-//! and for `convert`. It is told the devices; what is the platform's, it asks the platform.
+//! The images' bootc install method, at /usr/libexec/psboot-install/method in the runtime (runtime/): an installer
+//! (psboot's psboot-install, as psboot-ps5's ps5-install) runs it chrooted there, by the method contract in
+//! psboot-ps5's README, for every root and for `convert`. It is told the devices; what is the platform's, it asks the
+//! platform.
 mod bootc;
 mod convert;
 mod sys;
@@ -11,10 +12,10 @@ use std::process::exit;
 use sys::Res;
 
 /// The method contract this method speaks, which the installer names in METHOD_CONTRACT.
-const CONTRACT: &str = "2";
+const CONTRACT: &str = "3";
 
 const USAGE: &str = "\
-The images' bootc install method, which an installer runs in its runtime (method contract 2).
+The images' bootc install method, which an installer runs in its runtime (method contract 3).
 
 Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which names the drive's devices):
   convert DRIVE [--filesystem FS] [--backend BACKEND] [--source oci:DIR] [IMAGE]

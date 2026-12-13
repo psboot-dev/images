@@ -7,7 +7,7 @@
 # convert-usb: a USB drive's ext4 on ostree to composefs, back, again, and finished; the image needs
 # /usr/lib/psboot, whose psboot goes back on the FAT.
 # With PSBOOT_PS5_TESTS=<psboot-ps5's test binary>, ostree also gives the installed disk's entry its tries.
-# Usage: sudo env PS5_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install with test-hooks> ostree|composefs|convert|convert-usb <image>
+# Usage: sudo env PSBOOT_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install with test-hooks> ostree|composefs|convert|convert-usb <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
 BACKEND="$2"
@@ -34,7 +34,7 @@ disk() {
 mkdir "$W/m"
 if [ "$BACKEND" = ostree ]; then
     disk $'label: gpt\ntype=linux, name=ps5root-m2'
-    PS5_INSTALL_PART="${LOOP}p1" PS5_INSTALL_EFI=none "$BIN" install --filesystem btrfs --label ps5btrfs --yes "$IMAGE"
+    PSBOOT_INSTALL_PART="${LOOP}p1" PSBOOT_INSTALL_EFI=none "$BIN" install --filesystem btrfs --label ps5btrfs --yes "$IMAGE"
     [ "$(blkid -o value -s TYPE "${LOOP}p1")" = btrfs ]
     [ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5btrfs ]
     mount "${LOOP}p1" "$W/m"
@@ -63,7 +63,7 @@ if [ "$BACKEND" = ostree ]; then
         grep -q " ${deploy##*/}\$" <<<"$status"
     fi
     umount "$W/m"
-    [ ! -e /run/ps5-install-runtime ]
+    [ ! -e /run/psboot-install-runtime ]
     echo "=== bootc install to btrfs ok ==="
     exit 0
 fi
@@ -122,7 +122,7 @@ if [ "$BACKEND" = convert-usb ]; then
     mount "${LOOP}p2" "$W/m"
     [ ! -e "$W/m/ps5-ostree" ] && [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
     umount "$W/m"
-    [ ! -e /run/ps5-install-runtime ]
+    [ ! -e /run/psboot-install-runtime ]
     echo "=== USB drive conversion ok ==="
     exit 0
 fi
@@ -132,12 +132,12 @@ fi
 truncate -s 40G "$W/disk.img"
 printf 'PS5 OS' | dd of="$W/disk.img" conv=notrunc status=none
 LOOP="$(losetup -P --show -f "$W/disk.img")"
-export PS5_INSTALL_DISK="$LOOP"
+export PSBOOT_INSTALL_DISK="$LOOP"
 lba() { sed -nE "s/.*partition $1: LBA ([0-9]+)\.\.([0-9]+) .*/\1 \2/p" <<<"$parts"; }
 
 if [ "$BACKEND" = convert ]; then
     # init as it was before the ESP: the root to the end.
-    parts="$(PS5_INSTALL_ESP=0 "$BIN" init --yes)"
+    parts="$(PSBOOT_INSTALL_ESP=0 "$BIN" init --yes)"
     echo "$parts"
     udevadm settle 2>/dev/null || sleep 1
     read -r first _ < <(lba 1)
@@ -230,7 +230,7 @@ if [ "$BACKEND" = convert ]; then
     mount -o ro "${LOOP}p2" "$W/m"
     if grep -qs composefs "$W"/m/loader/entries/*.conf; then exit 1; fi
     umount "$W/m"
-    [ ! -e /run/ps5-install-runtime ]
+    [ ! -e /run/psboot-install-runtime ]
     echo "=== conversions ok ==="
     exit 0
 fi
@@ -246,7 +246,7 @@ done
 udevadm settle 2>/dev/null || sleep 1
 [ -z "$(blkid -p -o value -s PTTYPE "$LOOP")" ]
 "$BIN" udev "$(basename "$LOOP")p2" | tee /dev/stderr | grep -qx 'ID_PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
-PS5_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$IMAGE"
+PSBOOT_INSTALL_EFI=none "$BIN" install --backend composefs --label ps5cfs --yes "$IMAGE"
 [ "$(blkid -o value -s TYPE "${LOOP}p1")" = ext4 ]
 [ "$(blkid -o value -s LABEL "${LOOP}p1")" = ps5cfs ]
 [ "$(blkid -o value -s TYPE "${LOOP}p2")" = vfat ]
@@ -263,5 +263,5 @@ grep -q '^options .*root=LABEL=ps5cfs ' <<<"$entry"
 grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
 ls "$W"/m/EFI/Linux/bootc_composefs-*/
 umount "$W/m"
-[ ! -e /run/ps5-install-runtime ]
+[ ! -e /run/psboot-install-runtime ]
 echo "=== bootc install with the composefs backend ok ==="

@@ -8,7 +8,7 @@ use std::str::FromStr;
 /// Where the root is mounted, writable, when the method is done; the installer labels it.
 pub const TARGET: &str = "/target";
 /// The installed system's tree, written when the method is done.
-pub const TREE: &str = "/run/ps5-install/tree";
+pub const TREE: &str = "/run/psboot-install/tree";
 /// boot-efi.mount's mount point, made at install: /boot is read-only once booted.
 pub const EFI_MOUNT: &str = "boot/efi";
 
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn sources() {
-        assert_eq!(oci_dir("oci:/run/ps5-install/source"), Ok("/run/ps5-install/source"));
+        assert_eq!(oci_dir("oci:/run/psboot-install/source"), Ok("/run/psboot-install/source"));
         for bad in ["oci:/a/b:latest", "oci:rel", "oci:", "registry:ghcr.io/a/b", "/a/b", "oci-archive:/a.tar"] {
             assert_eq!(oci_dir(bad), Err(format!("--source {bad}: oci:DIR, DIR an absolute path without a colon")));
         }

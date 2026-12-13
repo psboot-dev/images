@@ -151,7 +151,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools exfatprogs >/dev/null
-          # ps5-install (with its test-hooks feature's PS5_INSTALL_ overrides) and psboot-ps5's tests (for boot
+          # ps5-install (with its test-hooks feature's PSBOOT_INSTALL_ overrides) and psboot-ps5's tests (for boot
           # counting on the installed disk): psboot-ps5's test-<commit>, at the commit build/ps5/psboot-ps5.rev pins.
           read -r url rev < build/ps5/psboot-ps5.rev
           owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
@@ -197,7 +197,7 @@ jobs:
           size="$(blockdev --getsize64 "$loop")"
           auto() {
               printf 'image=%s\ntarget=usb\nusb_size=%s\nruntime=%s\n' "$IMAGE" "$1" "$RUNTIME" >"$W/install.conf"
-              env PS5_INSTALL_CONF="$W/install.conf" PS5_INSTALL_NET=lo PS5_INSTALL_USB="${loop#/dev/}" "$BIN" auto LABEL=ps5root
+              env PSBOOT_INSTALL_CONF="$W/install.conf" PSBOOT_INSTALL_NET=lo PSBOOT_INSTALL_USB="${loop#/dev/}" "$BIN" auto LABEL=ps5root
           }
           # Another size: no drive of it, refused, the disk left as it is.
           if auto "$((size + 512))"; then exit 1; fi
@@ -226,7 +226,7 @@ jobs:
           ls -R "$W/m"
           [ -s "$W/m/psboot/uboot-shim" ] && [ "$(stat -c %s "$W/m/EFI/BOOT/BOOTX64.EFI")" -gt 4000000 ]
           umount "$W/m"
-          [ ! -e /run/ps5-install-runtime ]
+          [ ! -e /run/psboot-install-runtime ]
           # Installed: the same settings again leave it alone.
           if auto "$size"; then exit 1; fi
           [ "$(blkid -p -o value -s LABEL "${loop}p1")" = ps5root ]
@@ -254,7 +254,7 @@ jobs:
           truncate -s 16G "$W/store.img"
           store="$(losetup --show -f "$W/store.img")"
           mkfs.exfat -L store "$store" >/dev/null
-          PS5_INSTALL_CATALOG="$W/catalog.json" "$BIN" store "$IMAGE" --to "$store" </dev/null
+          PSBOOT_INSTALL_CATALOG="$W/catalog.json" "$BIN" store "$IMAGE" --to "$store" </dev/null
           mount -o ro "$store" "$W/m"
           find "$W/m/psboot/images" -type f -printf '%s %P\n' | sort -k2
           # What skopeo writes for the same digests, file for file, and the catalog beside the image's alone.
@@ -298,7 +298,7 @@ jobs:
               shift
               printf 'image=%s\ntarget=usb\nusb_size=%s\nruntime=%s\n' "$IMAGE" "$(stat -c %s "$W/usb.img")" "$RUNTIME" >"$W/install.conf"
               printf '%s\n' "$@" >>"$W/install.conf"
-              offline env PS5_INSTALL_CONF="$W/install.conf" PS5_INSTALL_USB="$usb" "$BIN" auto LABEL=ps5root 2>&1 | tee "$W/auto.log"
+              offline env PSBOOT_INSTALL_CONF="$W/install.conf" PSBOOT_INSTALL_USB="$usb" "$BIN" auto LABEL=ps5root 2>&1 | tee "$W/auto.log"
           }
           blank() {
               [ -z "${loop:-}" ] || losetup -d "$loop"
@@ -353,7 +353,7 @@ jobs:
           fi
           tests=
           [ "$BACKEND" != ostree ] || tests=work/psboot-ps5-test/psboot-ps5-tests
-          sudo env PS5_INSTALL_RUNTIME="$RUNTIME" PSBOOT_PS5_TESTS="$tests" \
+          sudo env PSBOOT_INSTALL_RUNTIME="$RUNTIME" PSBOOT_PS5_TESTS="$tests" \
             bash tests/bootc-test.sh work/psboot-ps5-test/ps5-install "$BACKEND" "$image"
 
   # !cancelled(): a superseded run ends cancelled, not failed.
