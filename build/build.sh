@@ -47,6 +47,41 @@ kver() {
     kernel_files | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
 }
 
+# What is in /var, one "<type> <path>" a line; with no argument all of it, with one what is new since that list.
+list_var() {
+    find /var -xdev -printf '%y %p\n' | LC_ALL=C sort | if [ -n "${1:-}" ]; then LC_ALL=C comm -13 "$1" -; else cat; fi
+}
+
+# bootc copies the image's /var into a deployment on install only, so bootc lint wants tmpfiles.d to make it too.
+# What the packages this build installs added to /var: their logs go, and a directory tree of theirs with no file
+# in it is made by psboot-var.conf. A tree with files is data tmpfiles.d cannot make, and stays as it is.
+tidy_added_var() {
+    local conf=/usr/lib/tmpfiles.d/psboot-var.conf f
+    while read -r f; do
+        if [ -s "$f" ]; then rm -- "$f"; fi
+    done < <(list_var /tmp/var.before | sed -n 's#^f \(/var/log/.*\)#\1#p')
+    # A path tmpfiles.d already has would be a duplicate line; one with blanks or % would need quoting.
+    list_var /tmp/var.before |
+        awk 'FILENAME == ARGV[1] { if ($1 !~ /^#/ && NF > 1) listed[$2]; next }
+            { type[++n] = substr($0, 1, 1); path[n] = substr($0, 3); added[path[n]] }
+            END {
+                for (i = 1; i <= n; i++) {
+                    top[i] = q = path[i]
+                    while (sub(/\/[^\/]*$/, "", q) && (q in added)) top[i] = q
+                    if (type[i] != "d") files[top[i]]
+                }
+                for (i = 1; i <= n; i++)
+                    if (type[i] == "d" && !(top[i] in files) && !(path[i] in listed) && path[i] !~ /[[:space:]%]/)
+                        print path[i]
+            }' <(cat /usr/lib/tmpfiles.d/*.conf /etc/tmpfiles.d/*.conf 2>/dev/null) - |
+        xargs -r -d '\n' stat -c '%n %a %U %G' |
+        # Owned by root or a sysusers.d user: tmpfiles.d fails on one that an upgraded /etc lacks.
+        awk 'FILENAME == ARGV[1] { if ($1 ~ /^[ug]/) known[$2]; next }
+            ($3 == "root" || $3 in known) && ($4 == "root" || $4 in known) { printf "d %s %04d %s %s - -\n", $1, $2, $3, $4 }' \
+            <(cat /usr/lib/sysusers.d/*.conf 2>/dev/null) - > "$conf"
+    if [ -s "$conf" ]; then cat "$conf"; else rm "$conf"; fi
+}
+
 # Fixes for one base, each a no-op where what it fixes is missing: before
 # the platform's layer or after it.
 quirks() {
@@ -71,6 +106,8 @@ install_podman() { :; }
 [[ " ${PLATFORM_FAMILIES[*]} " == *" $FAMILY "* ]] ||
     { echo "no $PLATFORM kernel packages for $FAMILY bases" >&2; exit 1; }
 
+# For tidy_added_var.
+list_var > /tmp/var.before
 quirks before
 # ostree needs exactly one kernel in /usr/lib/modules.
 install_kernel
@@ -134,3 +171,4 @@ bootc --version
 clean_package_manager
 # What ldconfig's triggers left; bootc lint wants /var empty.
 rm -f /var/cache/ldconfig/aux-cache
+tidy_added_var
