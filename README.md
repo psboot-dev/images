@@ -129,8 +129,11 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
   for amd64 and on an arm64 runner for arm64 (its tags end in `-arm64`: `latest-arm64`; one manifest per
   architecture, no index), and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
-  ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting); on an arm64 runner it installs
-  `asahi-almalinux-base:10` with the arm64 runtime's method onto a loop disk standing in for a Mac's
+  ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting); on an arm64 runner
+  `psboot-install` (psboot's `psboot-install-aarch64` at the commit psboot-asahi's `psboot.rev` pins, with
+  psboot-asahi's `install.conf`, psboot-asahi at the commit in
+  [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)) installs `asahi-almalinux-base:10` through the
+  arm64 runtime in the free space of a loop disk standing in for a Mac's, and removes it again
   ([`tests/asahi-install-test.sh`](tests/asahi-install-test.sh)).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
   package family, `cargo test`, and that `build/ps5/psboot-ps5.rev`

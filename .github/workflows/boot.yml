@@ -3,7 +3,8 @@ name: boot
 # ps5-install-runtime (where an installer runs crates/bootc-method), for amd64 and arm64, and bootc installs through
 # it: the PS5's with psboot-ps5's ps5-install and the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at
 # the commit build/ps5/psboot-ps5.rev pins (the boot files are psboot-ps5's, from its psboot-ps5:<commit>); an asahi
-# image's with the arm64 runtime's method (tests/asahi-install-test.sh).
+# image's in a Mac's free space with psboot-install, as psboot-asahi's psboot has it at the commit
+# build/asahi/psboot-asahi.rev pins (tests/asahi-install-test.sh).
 
 on:
   push:
@@ -12,6 +13,7 @@ on:
     paths:
       - "tests/bootc-test.sh"
       - "tests/asahi-install-test.sh"
+      - "build/asahi/psboot-asahi.rev"
       - ".github/workflows/boot.yml"
   # Every pull request, so boot-ok can be a required check; changes skips the rest.
   pull_request:
@@ -35,7 +37,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|.github/workflows/boot.yml
+      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|build/asahi/psboot-asahi.rev|.github/workflows/boot.yml
 
   # Tagged by its sources and base image, and src-<its sources> for images.yml; the arm64 build's tags end in -arm64
   # (latest-arm64), so latest stays the PS5's. One manifest per architecture, no index: a catalog's list names its
@@ -395,8 +397,9 @@ jobs:
           sudo env PSBOOT_INSTALL_RUNTIME="$RUNTIME" PSBOOT_PS5_TESTS="$tests" \
             bash tests/bootc-test.sh work/psboot-ps5-test/ps5-install "$BACKEND" "$image"
 
-  # An asahi image installed through the arm64 runtime's method onto a stand-in for a Mac's disk, as psboot's installer
-  # installs it there: ext4 on ostree, no ESP. The smallest asahi image, main's.
+  # An asahi image installed by psboot-install in the free space of a stand-in for a Mac's disk, as psboot's
+  # Install Linux… installs it there: ext4 on ostree through the arm64 runtime, psboot's ESP left alone; then removed
+  # by it. The smallest asahi image, main's.
   install-asahi:
     needs: runtime
     if: >-
@@ -409,12 +412,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: bootc install of an asahi image from the arm64 runtime, beside a Mac's partitions
+      - name: psboot-install installs an asahi image in a Mac's free space through the arm64 runtime, and removes it
         env:
           RUNTIME: ${{ needs.runtime.outputs.ref_arm64 }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq podman dosfstools e2fsprogs zstd >/dev/null
-          sudo bash tests/asahi-install-test.sh "$RUNTIME" "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/asahi-almalinux-base:10"
+          sudo apt-get update -qq && sudo apt-get install -y -qq podman dosfstools mtools gdisk >/dev/null
+          # psboot-asahi's install.conf and psboot-install, psboot's psboot-install-aarch64 at the commit its
+          # psboot.rev pins: psboot-asahi at the commit build/asahi/psboot-asahi.rev pins.
+          read -r url rev < build/asahi/psboot-asahi.rev
+          owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
+          mkdir -p work/psboot-asahi work/psboot
+          git -C work/psboot-asahi init -q
+          git -C work/psboot-asahi fetch -q --depth 1 "$url" "$rev"
+          git -C work/psboot-asahi show FETCH_HEAD:install.conf > work/psboot-asahi/install.conf
+          psboot="ghcr.io/$owner/psboot:$(git -C work/psboot-asahi show FETCH_HEAD:psboot.rev | cut -c1-12)"
+          sudo podman artifact pull "$psboot"
+          sudo podman artifact extract --title psboot-install-aarch64 "$psboot" work/psboot/psboot-install
+          # An artifact's files keep no mode.
+          sudo chmod 0755 work/psboot/psboot-install
+          sudo bash tests/asahi-install-test.sh work/psboot/psboot-install work/psboot-asahi/install.conf "$RUNTIME" \
+            "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/asahi-almalinux-base:10"
 
   # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:

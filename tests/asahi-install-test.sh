@@ -1,100 +1,179 @@
 #!/bin/bash
-# An asahi image installed as psboot's installer installs it on a Mac: ext4 on ostree, through the arm64 runtime's
-# method, onto a partition of a loop disk that stands in for the Mac's (Apple APFS partitions before and after it,
-# and psboot's ESP, which the method is never given). The other partitions' bytes stay as they were; the root gets
-# its file system and label, a boot entry in its /boot with root=LABEL= and the image's kernel, and follows the
-# registry's image.
-# Usage: sudo tests/asahi-install-test.sh <runtime: ghcr.io/<owner>/ps5-install-runtime@sha256:...> <image>
+# An asahi image installed by psboot's installer for the Macs, psboot-install, as psboot's "Install Linux…" runs it:
+# on a loop disk that stands in for a Mac's (4096-byte sectors; the iBoot system container, macOS's APFS container,
+# psboot's ESP with its files, free space, the system recovery last), target=free makes the root's partition in the
+# free space, the recovery one slot up, and installs ext4 on ostree there through the list's runtime. The table, the
+# kernel's partitions, every other byte of the disk and the ESP's files are checked; the root gets its file system
+# and label, a boot entry in its /boot with root=LABEL= and the image's kernel, and follows the registry's image.
+# Then `psboot-install remove` takes the partition out again: the table and the kernel's are as before. composefs,
+# which keeps its boot files on an ESP, is refused with nothing written.
+# Usage: sudo tests/asahi-install-test.sh <psboot-install> <install.conf> <runtime: ghcr.io/<owner>/ps5-install-runtime@sha256:...> <image>
 set -euo pipefail
-RUNTIME="$1"
-IMAGE="$2"
+BIN="$(realpath "$1")"
+CONF="$(realpath "$2")"
+RUNTIME="$3"
+IMAGE="$4"
 LABEL=asahiroot
+NAME="psboot:$LABEL"
+SIZE_GIB=16
+ISC=69646961-6700-11AA-AA11-00306543ECAC
 APFS=7C3457EF-0000-11AA-AA11-00306543ECAC
+RECOVERY=52637672-7900-11AA-AA11-00306543ECAC
+# The root's type: the Discoverable Partitions Specification's for the installer's architecture.
+case "$(uname -m)" in
+aarch64) ROOT=B921B045-1DF0-41C3-AF44-4C6F280D3FAE ;;
+x86_64) ROOT=4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709 ;;
+*) echo "no root type for $(uname -m)"; exit 1 ;;
+esac
 W="$(mktemp -d)"
 LOOP=
 cleanup() {
     set +e
+    pkill -f -- "$BIN serve-log"
     mountpoint -q "$W/m" && umount "$W/m"
     [ -n "$LOOP" ] && losetup -d "$LOOP"
     rm -rf "$W"
 }
 trap cleanup EXIT
-mkdir "$W/m" "$W/rt"
+mkdir "$W/m"
 
-podman artifact pull "$RUNTIME" </dev/null
-podman artifact extract "$RUNTIME" "$W" </dev/null
-tar --zstd -xpf "$W/runtime.tar.zst" -C "$W/rt"
-rm "$W/runtime.tar.zst"
-mkdir -p "$W/rt/run/udev"
-rm -f "$W/rt/etc/resolv.conf"
-cp -L /etc/resolv.conf "$W/rt/etc/resolv.conf"
-CONTRACT="$(chroot "$W/rt" /usr/libexec/psboot-install/method contract)"
-
-# A Mac's disk: macOS's APFS container, psboot's ESP (with its files), the free space psboot's installer makes the
-# root in, the recovery's APFS container at the end.
+# A Mac's disk as the Asahi installer leaves it with psboot's ESP: the partitions back to back from LBA 6, the ESP
+# ending off a MiB, the recovery's container in the last 64 MiB, the free space between them.
 truncate -s 24G "$W/disk.img"
-sfdisk --quiet "$W/disk.img" <<EOF
+LOOP="$(losetup -P -b 4096 --show -f "$W/disk.img")"
+S="$(blockdev --getss "$LOOP")"
+[ "$S" = 4096 ]
+last=$(($(blockdev --getsize64 "$LOOP") / S - 2 - 16384 / S))
+sfdisk --quiet "$LOOP" <<EOF
 label: gpt
-size=64MiB, type=$APFS, name="Apple APFS"
-size=512MiB, type=uefi, name="psboot"
-size=16GiB, type=linux, name="$LABEL"
-size=64MiB, type=$APFS, name="Apple APFS recovery"
+first-lba: 6
+start=6, size=2048, type=$ISC, name="iBootSystemContainer"
+start=2054, size=16384, type=$APFS, name="Container"
+start=18438, size=131072, type=uefi, name="EFI - PSBOOT"
+start=$((last - 16383)), size=16384, type=$RECOVERY, name="RecoveryOSContainer", attrs="RequiredPartition GUID:50"
 EOF
-LOOP="$(losetup -P --show -f "$W/disk.img")"
+# Where the kernel does not read the table again itself.
+partx -u "$LOOP"
 udevadm settle 2>/dev/null || sleep 1
-PART="${LOOP}p3"
-head -c 64M /dev/urandom >"${LOOP}p1"
+head -c 8M /dev/urandom >"${LOOP}p1"
+head -c 64M /dev/urandom >"${LOOP}p2"
 head -c 64M /dev/urandom >"${LOOP}p4"
-mkfs.vfat -F 32 -n PSBOOT "${LOOP}p2" >/dev/null
-mount "${LOOP}p2" "$W/m"
-mkdir -p "$W/m/EFI/BOOT" "$W/m/m1n1"
-head -c 1M /dev/urandom >"$W/m/EFI/BOOT/BOOTAA64.EFI"
-head -c 1M /dev/urandom >"$W/m/m1n1/boot.bin"
-umount "$W/m"
-# All but the root: the GPT at both ends and the other partitions, byte for byte.
-others() {
-    sfdisk --dump "$LOOP"
-    dd if="$LOOP" bs=1M count=1 status=none | sha256sum
-    dd if="$LOOP" bs=1M skip=$(($(blockdev --getsize64 "$LOOP") / 1048576 - 1)) status=none | sha256sum
-    sha256sum "${LOOP}p1" "${LOOP}p2" "${LOOP}p4"
-}
-others >"$W/before"
+# The ESP's files with mtools, which read and write it without the kernel's vfat.
+mkfs.vfat -F 32 -n PSBOOT "${LOOP}p3" >/dev/null
+mkdir -p "$W/esp/EFI/BOOT" "$W/esp/m1n1" "$W/esp/psboot"
+head -c 1M /dev/urandom >"$W/esp/EFI/BOOT/BOOTAA64.EFI"
+head -c 1M /dev/urandom >"$W/esp/m1n1/boot.bin"
+echo "psboot's" >"$W/esp/psboot/config"
+mcopy -s -i "${LOOP}p3" "$W"/esp/* ::/
+sync
+# The disk as it was, for every byte the install leaves alone.
+cp --sparse=always "$W/disk.img" "$W/before.img"
 
-# The runtime's method, chrooted with psboot-install's mounts and environment (crates/psboot-install's runtime.rs).
-method() {
-    # shellcheck disable=SC2016 # the namespace's shell expands them
-    unshare --mount --propagation private bash -euo pipefail -c '
-        rt="$1" contract="$2"
-        shift 2
-        mount --bind "$rt" "$rt"
-        mount --bind /dev "$rt/dev"
-        mount -t tmpfs tmpfs "$rt/dev/shm"
-        mount -t proc proc "$rt/proc"
-        mount -t sysfs sysfs "$rt/sys"
-        mount -t cgroup2 cgroup2 "$rt/sys/fs/cgroup"
-        mount -t tmpfs tmpfs "$rt/tmp"
-        mount --bind /run/udev "$rt/run/udev"
-        code=0
-        chroot "$rt" env -i PATH=/usr/sbin:/usr/bin HOME=/root TERM=dumb LANG=C.UTF-8 METHOD_CONTRACT="$contract" \
-            /usr/libexec/psboot-install/method "$@" || code=$?
-        umount -R "$rt"
-        exit "$code"
-    ' method "$W/rt" "$CONTRACT" "$@" </dev/null
+# The table's header, and its partitions in slot order: "N start=..., size=..., type=..., uuid=..., name=...".
+header() { sfdisk --dump "$LOOP" | sed -n '/^$/q;p'; }
+entries() { sfdisk --dump "$LOOP" | sed -nE "s/= +/=/g; s#^${LOOP}p([0-9]+) : #\1 #p"; }
+field() { sed -nE "s/.*[ ,]$1=\"?([^,\"]*).*/\1/p" <<<" $2"; }
+# The kernel's partitions are the table's: the same numbers, starts and sizes (sysfs counts 512 bytes).
+kernel_view() {
+    local d="/sys/block/${LOOP#/dev/}" e n
+    entries | while read -r n e; do
+        if [ "$(cat "$d/${LOOP#/dev/}p$n/start")" != $(($(field start "$e") * S / 512)) ] ||
+            [ "$(cat "$d/${LOOP#/dev/}p$n/size")" != $(($(field size "$e") * S / 512)) ]; then
+            echo "the kernel's partition $n is not the table's: $e"
+            exit 1
+        fi
+    done
+    diff <(entries | cut -d' ' -f1) <(find "$d/" -maxdepth 1 -name "${LOOP#/dev/}p*" -printf '%f\n' |
+        sed "s/^${LOOP#/dev/}p//" | sort -n)
+}
+# The bytes of partitions $@, read through the kernel's devices.
+contents() {
+    local n
+    for n in "$@"; do
+        blockdev --flushbufs "${LOOP}p$n"
+        sha256sum <"${LOOP}p$n"
+    done
+}
+# disk.img as before.img has it from byte $1 up to byte $2, or to its end.
+same() {
+    sync
+    cmp -i "$1" ${2:+-n $(($2 - $1))} "$W/before.img" "$W/disk.img"
+}
+verify() {
+    sfdisk --verify "$LOOP"
+    if command -v sgdisk >/dev/null; then
+        sgdisk -v "$LOOP" | tee "$W/sgdisk"
+        grep -q '^No problems found' "$W/sgdisk"
+    fi
+}
+header >"$W/header"
+entries >"$W/entries"
+contents 1 2 3 4 >"$W/contents"
+cat "$W/header" "$W/entries"
+verify
+kernel_view
+[ "$(wc -l <"$W/entries")" = 4 ]
+
+# psboot's "Install Linux…" settings for this disk; the network is up already.
+net="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
+install() {
+    printf '%s\n' "image=$IMAGE" target=free "drive=${LOOP#/dev/}" "drive_size=$(blockdev --getsize64 "$LOOP")" \
+        "size_gib=$SIZE_GIB" "label=$LABEL" filesystem=ext4 "backend=$1" "runtime=$RUNTIME" >"$W/settings"
+    "$BIN" --config "$CONF" auto "LABEL=$LABEL" --settings "$W/settings" --net "${net:-lo}" </dev/null 2>&1 |
+        tee "$W/install.log"
 }
 
-# The installer's part. Once psboot's installer command for the Mac is published, it goes here: it makes the
-# partition in free space, runs the method in the list's runtime as method() does, and labels the root last (as
-# psboot-install's FS_IOC_SETFSLABEL). Until then, the method straight, and e2label.
-install_root() {
-    method install --image "$IMAGE" --part "$PART" --filesystem ext4 --backend "$1" --label "$LABEL" &&
-        e2label "$PART" "$LABEL"
-}
+# The control: composefs is refused before anything is written.
+if install composefs; then exit 1; fi
+grep -q 'installed with ostree only' "$W/install.log"
+cmp "$W/before.img" "$W/disk.img"
+kernel_view
 
-install_root ostree
+install ostree
+# Where it said it goes, and what moves.
+grep -qF "partition 4 ($NAME), $((SIZE_GIB << 10)) MiB in the free space between partition 3 (EFI system) and partition 4 (Apple recovery); partition 4 (Apple recovery) becomes partition 5" "$W/install.log"
+[ ! -e /run/psboot-install-runtime ]
 udevadm settle 2>/dev/null || sleep 1
-others | diff "$W/before" -
+PART="${LOOP}p4"
+
+# The table: the header as it was; the root's entry in slot 4, the first whole MiB after the ESP, size_gib= of it,
+# a new GUID; the recovery's entry byte for byte in slot 5; the others as they were.
+entries | tee "$W/now"
+header | diff "$W/header" -
+[ "$(wc -l <"$W/now")" = 5 ]
+diff <(sed -n '1,3p' "$W/entries") <(sed -n '1,3p' "$W/now")
+diff <(sed -n '4s/^4 /5 /p' "$W/entries") <(sed -n '5p' "$W/now")
+root="$(sed -n '4p' "$W/now")"
+esp_end=$(($(field start "$(sed -n 3p "$W/now")") + $(field size "$(sed -n 3p "$W/now")")))
+mib=$((1048576 / S))
+first="$(field start "$root")"
+size="$(field size "$root")"
+[ "$first" = $(((esp_end + mib - 1) / mib * mib)) ]
+[ "$size" = $(((SIZE_GIB << 30) / S)) ]
+[ $((first + size)) -le "$(field start "$(sed -n 5p "$W/now")")" ]
+[ "$(field type "$root")" = "$ROOT" ]
+[ "$(field name "$root")" = "$NAME" ]
+uuid="$(field uuid "$root")"
+[ "$(grep -ci "$uuid" <(cat "$W/header" "$W/now"))" = 1 ]
+verify
+kernel_view
+# Every byte but the GPT's two copies (after the protective MBR, and after the last usable LBA) and the root's, and
+# the other partitions through the kernel's devices.
+lba() { sed -nE "s/^$1: *//p" "$W/header"; }
+same 0 "$S"
+same $(($(lba first-lba) * S)) $((first * S))
+same $(((first + size) * S)) $(($(lba last-lba) * S + S))
+contents 1 2 3 5 | diff "$W/contents" -
+# psboot's ESP: neither formatted nor written.
+[ "$(blkid -p -o value -s LABEL "${LOOP}p3")" = PSBOOT ]
+mkdir "$W/esp-now"
+mcopy -s -i "${LOOP}p3" '::/*' "$W/esp-now/"
+diff -r "$W/esp" "$W/esp-now"
+
+# The root.
 [ "$(blkid -p -o value -s TYPE "$PART")" = ext4 ]
 [ "$(blkid -p -o value -s LABEL "$PART")" = "$LABEL" ]
+[ "$(blkid -p -o value -s PART_ENTRY_NAME "$PART")" = "$NAME" ]
 mount "$PART" "$W/m"
 entries=("$W"/m/boot/loader/entries/*.conf)
 [ ${#entries[@]} = 1 ] && [ -f "${entries[0]}" ]
@@ -120,4 +199,15 @@ ostree-unverified-registry:"$IMAGE" | ostree-unverified-image:docker://"$IMAGE" 
 *) echo "the root follows $ref, not $IMAGE"; exit 1 ;;
 esac
 umount "$W/m"
-echo "=== an asahi image on ext4 on ostree, beside a Mac's partitions, ok ==="
+
+# Removed again: the table, both copies byte for byte, and the kernel's as before the install.
+"$BIN" --config "$CONF" remove "${LOOP#/dev/}" 4 --name "$NAME" -y </dev/null
+udevadm settle 2>/dev/null || sleep 1
+entries | diff "$W/entries" -
+header | diff "$W/header" -
+verify
+kernel_view
+same 0 $((first * S))
+same $(((first + size) * S))
+contents 1 2 3 4 | diff "$W/contents" -
+echo "=== an asahi image on ext4 on ostree in a Mac's free space by psboot-install, and removed again, ok ==="
