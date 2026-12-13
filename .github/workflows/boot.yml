@@ -256,18 +256,23 @@ jobs:
           mkfs.exfat -L store "$store" >/dev/null
           PS5_INSTALL_CATALOG="$W/catalog.json" "$BIN" store "$IMAGE" --to "$store" </dev/null
           mount -o ro "$store" "$W/m"
-          cmp "$W/catalog.json" "$W/m/psboot/images/catalog.json"
           find "$W/m/psboot/images" -type f -printf '%s %P\n' | sort -k2
-          # What skopeo writes for the same digests, file for file.
+          # What skopeo writes for the same digests, file for file, and the catalog beside the image's alone.
           layouts=0
           for l in "$W"/m/psboot/images/*/; do
               l="${l%/}"
               case "${l##*/}" in
-              runtime-*) ref="$RUNTIME" ;;
-              *) ref="${IMAGE%:*}@$digest" ;;
+              runtime-*)
+                  ref="$RUNTIME"
+                  [ ! -e "$l/catalog.json" ]
+                  ;;
+              *)
+                  ref="${IMAGE%:*}@$digest"
+                  cmp "$W/catalog.json" "$l/catalog.json"
+                  ;;
               esac
               skopeo copy -q --preserve-digests "docker://$ref" "oci:$W/skopeo/${l##*/}" </dev/null
-              diff -r "$l" "$W/skopeo/${l##*/}"
+              diff -r -x catalog.json "$l" "$W/skopeo/${l##*/}"
               layouts=$((layouts + 1))
           done
           [ "$layouts" = 2 ]
