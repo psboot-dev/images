@@ -1,6 +1,6 @@
 name: catalog
 
-# The image lists by platform (ps5, asahi) on Pages (https://images.psboot.dev/catalog.json, version 2), the
+# The image lists by platform (ps5, asahi) on Pages (https://images.psboot.dev/catalog.json, version 3), the
 # CATALOG psboot-ps5's payload reads (its ps5 list), and web/index.html, which shows them (https://images.psboot.dev/).
 
 on:
@@ -9,7 +9,7 @@ on:
     paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml"]
   pull_request:
     paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml"]
-  # After boot may have built a new runtime, and after images pushed disk images.
+  # After boot may have built a new runtime, and after images pushed new tags.
   workflow_run:
     workflows: [boot, images]
     types: [completed]
@@ -51,18 +51,15 @@ jobs:
           [ -n "$runtime" ] || echo "::warning::no $image yet: the catalog names no runtime"
           # An images entry's tag is its base's (bazzite:stable -> ps5-bazzite:stable).
           up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
-          # Each disk image by its manifest's digest, as disks["<platform>"]["<name>:<tag>"] = <its ref>:<tag>@<digest>;
-          # one not built yet is left out. The images entries' tags only, every tag of a per_release one.
-          disks='{}'
-          while read -r platform name tags; do
-            repo="ghcr.io/$owner/$platform-$name-disk"
-            for t in ${tags:-$(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null | jq -r '.Tags[]?')}; do
-              skopeo inspect --raw "docker://$repo:$t" < /dev/null > disk.json 2>/dev/null || continue
-              disks="$(jq -c --arg p "$platform" --arg k "$name:$t" \
-                --arg d "$repo:$t@sha256:$(sha256sum < disk.json | cut -d' ' -f1)" '.[$p][$k] = $d' <<< "$disks")"
-            done
-          done < <(jq -r "$up"'to_entries[] | .key as $p | .value | (.images // [] | group_by(.name)[] |
-            "\($p) \(.[0].name) \(map(up) | join(" "))"), (.per_release[]? | "\($p) \(.name)")' .github/images.json)
+          # A per_release entry's releases: the tags its image has that name one, latest and all-digit ones but a date
+          # (YYYYMMDD), as releases["<platform>"]["<name>"]; an image not pushed yet has none.
+          releases='{}'
+          while read -r platform name; do
+            tags="$(skopeo list-tags "docker://ghcr.io/$owner/$platform-$name" 2>/dev/null < /dev/null |
+              jq -c '[.Tags[]? | select(test("^(latest|[0-9]+)$") and (test("^[0-9]{8}$") | not))]')"
+            [ "${tags:-[]}" != '[]' ] || continue
+            releases="$(jq -c --arg p "$platform" --arg n "$name" --argjson t "$tags" '.[$p][$n] = $t' <<< "$releases")"
+          done < <(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name)"' .github/images.json)
           # An images entry's aliases: its image's tags that match them and are now the manifest :<tag> is (as
           # aliases["<platform>"]["<name>:<tag>"], version-sorted); an image not pushed yet has none.
           aliases='{}'
@@ -80,20 +77,18 @@ jobs:
           mkdir site
           cp .github/images.json site/images.json
           sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
-          # Version 2: what a reader needs is stated, nothing is put together from names. Every list here is a bootc one.
-          jq --arg owner "$owner" --arg runtime "$runtime" --argjson disks "$disks" --argjson aliases "$aliases" "$up"'
-            def newest: sort_by([.tag != "latest", -((.tag | tonumber?) // 0)]);
-            {version: 2, platforms: with_entries(.key as $k | "ghcr.io/\($owner)/\($k)-" as $pre | ($disks[$k] // {}) as $d
+          # Version 3: images by ref and tag, per_release with its image's release tags. Every list here is a bootc one.
+          jq --arg owner "$owner" --arg runtime "$runtime" --argjson releases "$releases" --argjson aliases "$aliases" "$up"'
+            def newest: sort_by([. != "latest", -((tonumber?) // 0)]);
+            {version: 3, platforms: with_entries(.key as $k | "ghcr.io/\($owner)/\($k)-" as $pre
               | .value |= ({method: "bootc"}
                 + (if $k == "ps5" and $runtime != "" then {runtime: $runtime} else {} end)
                 + (if .images then {images: [.images[] | up as $t | "\(.name):\($t)" as $nt
                     | del(.aliases) + {image: "\($pre)\(.name):\($t)", tag: $t}
-                    + ($aliases[$k][$nt] | if . then {aliases: .} else {} end)
-                    + ($d[$nt] | if . then {disk: .} else {} end)]} else {} end)
+                    + ($aliases[$k][$nt] | if . then {aliases: .} else {} end)]} else {} end)
                 + (if .per_release then {per_release: [.per_release[] | .name as $n | "\($pre)\($n)" as $r
                     | . + {image: "\($r):latest"}
-                    + ([$d | to_entries[] | (.key | ltrimstr("\($n):")) as $t | select(.key == "\($n):\($t)")
-                        | {tag: $t, image: "\($r):\($t)", disk: .value}] | newest
+                    + ($releases[$k][$n] // [] | newest | map({tag: ., image: "\($r):\(.)"})
                        | if length > 0 then {releases: .} else {} end)]} else {} end)))}' \
             .github/images.json > site/catalog.json
           cat site/catalog.json

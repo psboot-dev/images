@@ -25,7 +25,6 @@
   th { text-align: left; font-weight: 600; color: var(--dim); font-size: 13px; }
   th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .sub { color: var(--dim); }
-  td code.sub { display: block; }
   .aka { display: block; font-size: 13px; }
   .aka button { margin: 0 0 0 4px; padding: 0; border: 0; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     color: inherit; vertical-align: 0; }
@@ -56,15 +55,15 @@
 <main>
   <h1>psboot images</h1>
   <p>The bootc images built now for the machines psboot boots. An installed system moves to one with
-    <code>sudo bootc switch &lt;image&gt;</code>; a disk image is pulled with <code>oras pull &lt;disk image&gt;</code>.</p>
+    <code>sudo bootc switch &lt;image&gt;</code>.</p>
   <nav><a href="catalog.json">catalog.json</a><a href="@SOURCE@">Source</a></nav>
   <div id="catalog"><p>Loading catalog.json.</p></div>
   <noscript><p>This page needs JavaScript; the catalog itself is <a href="catalog.json">catalog.json</a>.</p></noscript>
 </main>
 <script>
-// Renders catalog.json (version 2) as it is: platforms, images and disks come from it.
+// Renders catalog.json (version 3) as it is: platforms and images come from it.
 const labels = { ps5: "PlayStation 5", asahi: "Apple Silicon" };
-const columns = ["Image", "Base", "Kernel", "Disk image"];
+const columns = ["Image", "Base", "Kernel"];
 
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -99,19 +98,15 @@ function aka(image, tags) {
 const repo = (r) => r.replace(/[:@][^/]*$/, "");
 
 function platform(key, p) {
-  const per = p.per_release || [], cols = columns.filter((c) => c === "Kernel" ? (p.images || []).some((i) => i.kernel)
-    : c !== "Disk image" || (p.images || []).some((i) => i.disk) || per.some((i) => i.releases));
-  // No tag: a per_release entry with no disk image, shown as :<release>.
-  const row = (base, kernel, image, tag, disk, aliases = []) => {
-    const r = tag ? image : repo(image) + ":<release>", d = disk ? disk.slice(0, disk.indexOf("@")) : "",
-      digest = disk ? disk.slice(disk.indexOf("@") + 1) : "";
-    const cell = disk ? el("span", {}, ref(d),
-      el("code", { className: "sub", textContent: digest.slice(0, 19), title: digest })) : el("span", { className: "sub", textContent: "none" });
-    const cells = { Image: tag ? ref(r) : code(r), Base: code(base), Kernel: kernel || null, "Disk image": cell };
+  const per = p.per_release || [], cols = columns.filter((c) => c !== "Kernel" || (p.images || []).some((i) => i.kernel));
+  // No tag: a per_release entry whose image has no release yet, shown as :<release>.
+  const row = (base, kernel, image, tag, aliases = []) => {
+    const r = tag ? image : repo(image) + ":<release>";
+    const cells = { Image: tag ? ref(r) : code(r), Base: code(base), Kernel: kernel || null };
     if (aliases.length) cells.Image.append(aka(repo(image), aliases));
     const tr = el("tr", {}, ...cols.map((c) => { const td = el("td", {}, cells[c]); td.dataset.label = c; return td; }));
     // What the search looks in.
-    tr.dataset.q = [r, base, kernel, d, tag, ...aliases.map((a) => repo(image) + ":" + a)].join(" ").toLowerCase();
+    tr.dataset.q = [r, base, kernel, tag, ...aliases.map((a) => repo(image) + ":" + a)].join(" ").toLowerCase();
     return tr;
   };
   const table = (rows) => el("table", {}, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", { textContent: c })))),
@@ -120,12 +115,12 @@ function platform(key, p) {
   const out = [el("h2", {}, (labels[key] || key) + " ", el("small", { textContent: key }))];
   if (p.runtime) out.push(el("p", {}, "Installer runtime: ", el("code", { textContent: p.runtime })));
   if (p.images && p.images.length)
-    out.push(el("div", {}, table(p.images.map((i) => row(i.base, i.kernel, i.image, i.tag, i.disk, i.aliases)))));
+    out.push(el("div", {}, table(p.images.map((i) => row(i.base, i.kernel, i.image, i.tag, i.aliases)))));
   if (per.length) {
     out.push(el("div", {}, el("h3", {}, "Per Fedora release"),
       el("p", { textContent: "Built for each Fedora release as :<release>, the newest also as :latest." }), table(per.flatMap((i) =>
-      // The releases with a disk image, newest first as the catalog has them; none: the entry's name with :<release>.
-      i.releases ? i.releases.map((r) => row(i.base, "", r.image, r.tag, r.disk)) : [row(i.base, "", i.image)]))));
+      // The releases its image has, latest first, then the newest, as the catalog has them; none: :<release>.
+      i.releases ? i.releases.map((r) => row(i.base, "", r.image, r.tag)) : [row(i.base, "", i.image)]))));
   }
   const s = el("section", {}, ...out);
   s.dataset.platform = key;
@@ -183,7 +178,7 @@ function filter(keys, sections) {
 fetch("catalog.json")
   .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
   .then((c) => {
-    if (c.version !== 2) throw new Error("it is version " + c.version + ", this page reads version 2");
+    if (c.version !== 3) throw new Error("it is version " + c.version + ", this page reads version 3");
     document.getElementById("catalog").replaceChildren(...filter(Object.keys(c.platforms),
       Object.entries(c.platforms).map(([k, p]) => platform(k, p))));
   })
