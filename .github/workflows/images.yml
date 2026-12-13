@@ -93,7 +93,7 @@ jobs:
               for v in $releases; do
                 base="$repo:$v"
                 if ! skopeo inspect --raw "docker://$base" >/dev/null; then
-                  echo "::warning::$base does not exist yet, skipping"
+                  echo "::notice::$base does not exist yet, skipping"
                   continue
                 fi
                 variants="$(jq -c --arg p "$platform" --arg n "$name" --arg b "$base" --arg v "$v${KERNEL_TAG:+-$KERNEL_TAG}" \
