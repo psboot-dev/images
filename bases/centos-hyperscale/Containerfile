@@ -48,7 +48,8 @@ rm -rf /var/log/dnf* /var/lib/dnf
 EOT
 RUN bootc container lint
 
-FROM _desktop AS centos-hyperscale-kde
+# Off for now (bases.yml builds no _ stage): EPEL 10.4's Plasma 6.7.5 still wants Qt 6.10 after Qt 6.11 came in.
+FROM _desktop AS _centos-hyperscale-kde
 RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
 set -eux
 dnf -y install --exclude=gnome-disk-utility,system-config-printer \
