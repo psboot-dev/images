@@ -9,7 +9,7 @@ use std::str::FromStr;
 pub const TARGET: &str = "/target";
 /// The installed system's tree, written when the method is done.
 pub const TREE: &str = "/run/ps5-install/tree";
-/// boot-efi.mount's mount point, as in the disk images.
+/// boot-efi.mount's mount point, made at install: /boot is read-only once booted.
 pub const EFI_MOUNT: &str = "boot/efi";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +42,8 @@ impl FromStr for Backend {
 
 pub struct Filesystem {
     pub name: &'static str,
-    /// mkfs.<name>'s options: overwrite whatever is there, and for ext4 fs-verity, which composefs wants.
+    /// mkfs.<name>'s options: overwrite whatever is there, and for ext4 fs-verity, which composefs wants, and 1% of
+    /// the blocks reserved for root, not 5%.
     pub mkfs: &'static [&'static str],
     pub mount_options: &'static str,
     /// Kernel arguments that mount the root with mount_options.
@@ -50,7 +51,7 @@ pub struct Filesystem {
 }
 
 pub static EXT4: Filesystem =
-    Filesystem { name: "ext4", mkfs: &["-F", "-O", "verity"], mount_options: "defaults", kargs: &[] };
+    Filesystem { name: "ext4", mkfs: &["-F", "-O", "verity", "-m", "1"], mount_options: "defaults", kargs: &[] };
 static BTRFS: Filesystem = Filesystem {
     name: "btrfs",
     mkfs: &["-f"],
@@ -120,12 +121,23 @@ pub fn install(i: &Install) -> Res {
             d.to_string()
         }
         Backend::Ostree => {
+            has_entry(Path::new(TARGET))?;
             let efi = Path::new(TARGET).join(EFI_MOUNT);
             fs::create_dir_all(&efi).map_err(|e| format!("{}: {e}", efi.display()))?;
             TARGET.to_string()
         }
     };
     write_tree(&tree)
+}
+
+/// An ostree root's boot entry, which stage-1 boots it by.
+fn has_entry(root: &Path) -> Res {
+    let dir = root.join("boot/loader/entries");
+    let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
+    match entries.filter(|e| e.path().extension().is_some_and(|x| x == "conf")).count() {
+        0 => Err(format!("bootc wrote no boot entry in {}", dir.display())),
+        _ => Ok(()),
+    }
 }
 
 /// `bootc install to-filesystem` onto [`TARGET`], mounted.
@@ -196,6 +208,19 @@ mod tests {
         assert_eq!(image_ref("[origin]\nrefspec=fedora:fedora/x\n"), None);
         let spaced = "[origin]\ncontainer-image-reference = ostree-unverified-image:docker://ghcr.io/a/b\n";
         assert_eq!(image_ref(spaced).as_deref(), Some("ghcr.io/a/b"));
+    }
+
+    #[test]
+    fn entries() {
+        let t = std::env::temp_dir().join(format!("bootc-method-entries-{}", std::process::id()));
+        let dir = t.join("boot/loader/entries");
+        assert!(has_entry(&t).unwrap_err().starts_with("bootc wrote no boot entry"));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("README"), "").unwrap();
+        assert!(has_entry(&t).is_err());
+        fs::write(dir.join("ostree-1.conf"), "title x\n").unwrap();
+        assert_eq!(has_entry(&t), Ok(()));
+        fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]

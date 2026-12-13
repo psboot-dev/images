@@ -1,6 +1,6 @@
 //! The images' bootc install method, at /usr/libexec/ps5-install/method in the runtime (runtime/): an installer
-//! (psboot-ps5's ps5-install) runs it chrooted there, by the method contract in psboot-ps5's README, for roots the
-//! disk image does not make and for `convert`. It is told the devices; what is the platform's, it asks the platform.
+//! (psboot-ps5's ps5-install) runs it chrooted there, by the method contract in psboot-ps5's README, for every root
+//! and for `convert`. It is told the devices; what is the platform's, it asks the platform.
 mod bootc;
 mod convert;
 mod sys;

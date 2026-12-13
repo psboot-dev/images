@@ -1,5 +1,5 @@
-# The images' runtime for ps5-install: its method (crates/bootc-method) runs mkfs and bootc install for btrfs and
-# xfs roots and the composefs backend, and converting a root in place. Built from the repository's root.
+# The images' runtime for ps5-install: its method (crates/bootc-method) runs mkfs and bootc install for every root
+# (ext4, btrfs, xfs; ostree or composefs), and converting a root in place. Built from the repository's root.
 FROM docker.io/library/rust:1.100.1-alpine3.24 AS method
 RUN apk add --no-cache musl-dev
 COPY Cargo.toml Cargo.lock /src/
