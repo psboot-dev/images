@@ -43,6 +43,7 @@ jobs:
       contents: read
       actions: read
       packages: read
+      pull-requests: read
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
       disks: ${{ steps.m.outputs.disks }}
@@ -104,17 +105,22 @@ jobs:
           # that entry; anything else shared, all. A dispatch on the branch with only=all builds them all.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             all=false platforms=() families=()
+            # Both names of a renamed file. Read first, so a failed request fails the job.
+            files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
             while read -r f; do
               case $f in
                 *.md) ;;
                 build/ps5/* | build/asahi/*) platforms+=("$(cut -d/ -f2 <<<"$f")") ;;
                 build/family-*.sh) families+=("$(sed 's|build/family-\(.*\)\.sh|\1|' <<<"$f")") ;;
-                kernel/rpm.sh | kernel/deb.sh | kernel/pacman.sh) families+=("$(sed 's|kernel/\(.*\)\.sh|\1|' <<<"$f")") ;;
+                # A pull request repacks the kernel for these families (Containerfile.repack); rpm takes main's.
+                kernel/deb.sh) families+=(deb) ;;
+                kernel/pacman.sh) families+=(pacman) ;;
+                kernel/rpm.sh | kernel/kernel-image-ps5.spec) families+=(alt) ;;
+                kernel/package.sh | kernel/Containerfile.repack) families+=(deb pacman alt) ;;
                 .github/images.json) ;;
-                Containerfile | build/* | kernel/package.sh | kernel/kernel-image-ps5.spec | kernel/Containerfile.repack | \
-                  .github/workflows/images.yml) all=true ;;
+                Containerfile | build/* | .github/workflows/images.yml) all=true ;;
               esac
-            done < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
+            done <<<"$files"
             if [ "$all" != true ]; then
               # Entries new or changed in images.json, by platform, name and base (per_release: without the release).
               entries='[to_entries[] | .key as $p | (.value.images[]?, .value.per_release[]?) | . + {platform: $p}]'
@@ -143,7 +149,9 @@ jobs:
             variants="$(jq -c --arg o "$ONLY" "$up"'[.[] | up as $t | select(any((.name, "\(.platform)-\(.name)") |
               (., "\(.):\($t)"); IN($o | split(",") | .[] | gsub(" "; ""))))]' <<<"$variants")"
           fi
-          [ -z "$ONLY" ] || [ "$(jq length <<<"$variants")" -gt 0 ] || { echo "::error::no image named $ONLY"; exit 1; }
+          # A pull request may reach no image; anything else builds at least one.
+          [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$(jq length <<<"$variants")" -gt 0 ] ||
+            { echo "::error::no image${ONLY:+ named $ONLY}"; exit 1; }
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
           # Disk images: the PS5's layout only.
           echo "disks=$(jq -c '[.[] | select(.platform == "ps5")]' <<<"$variants")" >> "$GITHUB_OUTPUT"
