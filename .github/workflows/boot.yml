@@ -1,8 +1,8 @@
 name: boot
 
 # ps5-install-runtime (where ps5-install runs crates/bootc-method) and bootc installs through it, with psboot-ps5's
-# ps5-install and ps5boot's tests from psboot-ps5-test at the commit build/ps5/psboot-ps5.rev pins. The boot files
-# are psboot-ps5's ps5boot.
+# ps5-install and ps5boot's tests from its ps5boot:test-<commit>, at the commit build/ps5/psboot-ps5.rev pins. The
+# boot files are psboot-ps5's ps5boot.
 
 on:
   push:
@@ -146,10 +146,10 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
           # ps5-install (with its test-hooks feature's PS5_INSTALL_ overrides) and ps5boot's tests (for boot
-          # counting on the installed disk): psboot-ps5-test, at the commit build/ps5/psboot-ps5.rev pins.
+          # counting on the installed disk): ps5boot's test-<commit>, at the commit build/ps5/psboot-ps5.rev pins.
           read -r url rev < build/ps5/psboot-ps5.rev
           owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
-          ps5test="ghcr.io/$owner/psboot-ps5-test:${rev::12}"
+          ps5test="ghcr.io/$owner/ps5boot:test-${rev::12}"
           mkdir -p work/psboot-ps5-test
           sudo podman artifact pull "$ps5test"
           sudo podman artifact extract "$ps5test" work/psboot-ps5-test

@@ -119,11 +119,11 @@ psboot-ps5's payload reads the `ps5` list and installs a disk image by its diges
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
   `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
-  and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5-test` at the pinned commit
+  and installs through it with the `ps5-install` of `ghcr.io/<owner>/ps5boot:test-<commit>` at the pinned commit
   ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
   package family, [`tests/disk-test.sh`](tests/disk-test.sh), `cargo test`, and that `build/ps5/psboot-ps5.rev`
-  pins a commit with `ps5boot` and `psboot-ps5-test` on ghcr.io.
+  pins a commit with `ps5boot` and its `test-<commit>` on ghcr.io.
 - [`bump`](.github/workflows/bump.yml): daily, by hand. The `psboot-ps5-bump` pull request moves
   `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `ps5boot` on ghcr.io, and starts
   tests and boot on its branch; the `psboot-asahi-bump` pull request moves

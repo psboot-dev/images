@@ -1,7 +1,7 @@
 name: bump
 
-# build/ps5/psboot-ps5.rev follows psboot-ps5's main, to its newest commit that has ps5boot (and psboot-ps5-test) on
-# ghcr.io: a new one becomes the psboot-ps5-bump pull request, which tests and boot then check.
+# build/ps5/psboot-ps5.rev follows psboot-ps5's main, to its newest commit that has ps5boot (and its test-<commit>)
+# on ghcr.io: a new one becomes the psboot-ps5-bump pull request, which tests and boot then check.
 # build/asahi/psboot-asahi.rev follows psboot-asahi's main the same way, when asahiboot's files changed: the
 # psboot-asahi-bump pull request.
 
@@ -37,12 +37,12 @@ jobs:
           repo="$GITHUB_REPOSITORY_OWNER/psboot-ps5"
           read -r url old < build/ps5/psboot-ps5.rev
           new=
-          # boot publishes ps5boot:<sha12> and psboot-ps5-test:<sha12> for main's commits once built; a commit of only
-          # docs gets none.
-          has() { skopeo inspect --raw "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$1:${2::12}" >/dev/null 2>&1; }
+          # boot publishes ps5boot:<sha12> and ps5boot:test-<sha12> for main's commits once built; a commit of only docs
+          # gets none.
+          has() { skopeo inspect --raw "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5boot:$1" >/dev/null 2>&1; }
           for c in $(gh api "repos/$repo/commits?sha=main&per_page=30" --jq '.[].sha'); do
             [ "$c" != "$old" ] || break
-            if has ps5boot "$c" && has psboot-ps5-test "$c"; then
+            if has "${c::12}" && has "test-${c::12}"; then
               new="$c"
               break
             fi
