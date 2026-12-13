@@ -107,7 +107,7 @@ jobs:
           fi
           [ -n "$ref" ]
           echo "patches_ref=$patches_ref" >> "$GITHUB_OUTPUT"
-          files="$(find kernel crates Cargo.toml Cargo.lock -type f | grep -v -e '^kernel/asahi/' -e '^kernel/kernel-asahi.spec$' | sort)"
+          files="$(find kernel -type f | grep -v -e '^kernel/asahi/' -e '^kernel/kernel-asahi.spec$' | sort)"
           sources="$(find kernel/patches kernel/bootc.config kernel/build.sh kernel/*.rev -type f | sort)"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
@@ -125,19 +125,8 @@ jobs:
             echo "tag_ref=$ref" >> "$GITHUB_OUTPUT"
             files="$(grep -v '^kernel/ogc/' <<<"$files")"
           fi
-          # The installer's runtime by digest once boot.yml (which runs after this) has built these sources; until
-          # then :latest, and "pinned" in the inputs makes the next run build again with the digest.
-          # shellcheck disable=SC2046 # one path per word
-          runtime="ghcr.io/$owner/ps5-install-runtime:src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
-          pinned=
-          if skopeo inspect --raw "docker://$runtime" > runtime.json 2>/dev/null; then
-            pinned=pinned
-            echo "runtime=sha256:$(sha256sum < runtime.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::no $runtime yet: the image's installer takes ps5-install-runtime:latest"
-          fi
           # shellcheck disable=SC2086 # one path per word
-          inputs="$(printf %s "$pinned" | hash $files -)"
+          inputs="$(hash $files)"
           # shellcheck disable=SC2086 # one path per word
           sources="$(hash $sources)"
           printf '%s\n' "inputs=$inputs" "sources=$sources" "release=$GITHUB_RUN_NUMBER.g$inputs" build=kernel/build.sh \
@@ -183,7 +172,6 @@ jobs:
           IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
           RPM_RELEASE: ${{ steps.ref.outputs.release }}
           BUILD: ${{ steps.exists.outputs.compiled == 'true' && steps.exists.outputs.build || '' }}
-          RUNTIME: ${{ steps.ref.outputs.runtime }}
           SCRIPT: ${{ steps.ref.outputs.build }}
           WORK: ${{ steps.ref.outputs.work }}
           TREE: ${{ steps.ref.outputs.staging }}
@@ -197,9 +185,7 @@ jobs:
           fi
           # Rootful, for the push step. sudo-rs drops -E: pass by name. Asahi's build.sh reads no PS5 one.
           sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" OGC_TAG="$OGC_TAG" KERNEL_IMAGE="$KERNEL_IMAGE" \
-            IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
-            RUNTIME_DIGEST="$RUNTIME" \
-            STAGING="$staging" bash "$SCRIPT" "$WORK"
+            IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" STAGING="$staging" bash "$SCRIPT" "$WORK"
           sudo chown -R "$(id -u):$(id -g)" work
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

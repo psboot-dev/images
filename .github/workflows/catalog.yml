@@ -38,7 +38,7 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/ps5-install-runtime"
-          # The runtime by its manifest's digest: the build of these sources (as kernel.yml takes it), else the newest.
+          # The runtime by its manifest's digest: the build of these sources (as images.yml takes it), else the newest.
           # shellcheck disable=SC2046 # one path per word
           src="src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
           runtime=

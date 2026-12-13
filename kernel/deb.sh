@@ -8,7 +8,7 @@ case "${PLATFORM:=ps5}" in
     ps5)
         ARCH=amd64
         STOCK="linux-image-amd64, linux-image-cloud-amd64, linux-image-rt-amd64, linux-headers-amd64"
-        ABOUT="with the PlayStation 5 patches, helpers and psboot"
+        ABOUT="with the PlayStation 5 patches and helpers"
         ;;
     asahi)
         ARCH=arm64

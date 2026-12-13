@@ -11,9 +11,9 @@
 Name:           kernel-image-ps5
 Version:        %{kversion}
 Release:        %{krelease}
-Summary:        PS5 Linux kernel %{kver}, helpers and psboot
+Summary:        PS5 Linux kernel %{kver} and helpers
 # See kernel-ps5.spec.
-License:        GPL-2.0-only AND MPL-2.0 AND MIT AND Apache-2.0 AND LicenseRef-Not-Stated
+License:        GPL-2.0-only AND LicenseRef-Not-Stated
 URL:            https://github.com/ps5-linux/ps5-linux-patches
 AutoReqProv:    no
 Provides:       kernel = %{version}
@@ -22,8 +22,7 @@ Conflicts:      kernel-latest
 
 %description
 Linux kernel %{kver} with the PlayStation 5 patches from ps5-linux-patches,
-its modules, the PS5 wifi and Bluetooth helpers and psboot from psboot-ps5,
-which the installer and psbootctl put on the FAT partition.
+its modules and the PS5 wifi and Bluetooth helpers.
 
 %prep
 

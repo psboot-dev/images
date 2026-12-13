@@ -47,12 +47,9 @@ driver. Fedora splits modules into -core, -modules and -extra by module
 lists; this kernel has one module set, so one package provides all names.
 
 %package -n ps5-platform
-Summary:        PS5 platform pin, helpers and psboot
-# The ps5-linux-image helpers carry no license statement. psboot (from
-# psboot-ps5) holds its own kernel (GPL-2.0-only), ps5boot and psboot
-# (Apache-2.0), Alpine's busybox (GPL-2.0-only), musl (MIT) and Rust crates
-# (MPL-2.0, MIT, Apache-2.0).
-License:        GPL-2.0-only AND MPL-2.0 AND MIT AND Apache-2.0 AND LicenseRef-Not-Stated
+Summary:        PS5 platform pin and helpers
+# The ps5-linux-image helpers carry no license statement.
+License:        LicenseRef-Not-Stated
 AutoReqProv:    no
 Requires:       kernel-ps5 = %{version}-%{release}
 # Plain "Conflicts: kernel-core" would match kernel-ps5-core too.
@@ -67,8 +64,7 @@ Conflicts:      kernel-devel
 
 %description -n ps5-platform
 Keeps the PS5 kernel as the only kernel in the package database, and ships
-the PS5 wifi and Bluetooth helpers and psboot from psboot-ps5, which the
-installer and psbootctl put on the FAT partition.
+the PS5 wifi and Bluetooth helpers.
 
 %prep
 

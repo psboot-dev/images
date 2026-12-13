@@ -6,7 +6,7 @@ name: boot
 on:
   push:
     branches: [main]
-    # crates/ and Cargo.*: after kernel, which packs them.
+    # crates/ and Cargo.*: after kernel, as images, whose ps5 images name the runtime.
     paths:
       - "tests/bootc-test.sh"
       - ".github/workflows/boot.yml"
@@ -34,7 +34,7 @@ jobs:
     with:
       paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|tests/bootc-test.sh|.github/workflows/boot.yml
 
-  # Tagged by its sources and base image, and src-<its sources> for kernel.yml. Images name it by its manifest's
+  # Tagged by its sources and base image, and src-<its sources> for images.yml. Images name it by its manifest's
   # digest, so a key's manifest is pushed once and stays.
   runtime:
     needs: changes
@@ -59,7 +59,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-runtime"
-          # Its sources: runtime/ and the method's crate (as kernel.yml has them).
+          # Its sources: runtime/ and the method's crate (as images.yml has them).
           sources="$(find runtime crates Cargo.toml Cargo.lock -type f | sort)"
           # shellcheck disable=SC2086 # one path per word
           key="$( (sed -n 's/^FROM \([^ ]*\).*/\1/p' runtime/Containerfile | while read -r b; do

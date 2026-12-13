@@ -42,9 +42,7 @@ is_depmod_output() { [[ " ${DEPMOD_FILES[*]} " == *" $(basename "$1") "* ]]; }
             *) echo "$f" ;;
         esac
     done > "$T/platform.list"
-for d in /usr/libexec/ps5 /usr/lib/ps5boot /usr/lib/ps5-install; do
-    [ -d "$R$d" ] && echo "%dir $d" >> "$T/platform.list"
-done
+[ -d "$R/usr/libexec/ps5" ] && echo "%dir /usr/libexec/ps5" >> "$T/platform.list"
 
 # rpm file lists treat these as glob or macro characters.
 bad="$(sed -E 's/^(%dir|%ghost|%config\(noreplace\)) //' "$T"/*.list | grep '[][*?%{}]' || true)"

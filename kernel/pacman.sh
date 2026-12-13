@@ -27,7 +27,7 @@ trap 'rm -rf "$T"' EXIT
     echo "pkgname = linux-ps5"
     echo "pkgbase = linux-ps5"
     echo "pkgver = $PKGVER-$PKGREL"
-    echo "pkgdesc = Linux kernel $KVER with the PlayStation 5 patches, helpers and psboot"
+    echo "pkgdesc = Linux kernel $KVER with the PlayStation 5 patches and helpers"
     echo "url = https://github.com/ps5-linux/ps5-linux-patches"
     echo "builddate = ${SOURCE_DATE_EPOCH:-$(date -u +%s)}"
     echo "packager = psboot"
@@ -35,8 +35,6 @@ trap 'rm -rf "$T"' EXIT
     echo "arch = x86_64"
     # See kernel-ps5.spec for the ps5-platform licenses.
     echo "license = GPL-2.0-only"
-    echo "license = MIT"
-    echo "license = Apache-2.0"
     echo "license = LicenseRef-Not-Stated"
     echo "provides = linux=${KVER%%-*}"
     # Every Arch kernel, and headers that would make dkms build modules
