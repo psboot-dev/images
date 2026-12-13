@@ -64,5 +64,5 @@ kernel_files() { dpkg-query -L "linux-$PLATFORM"; }
 
 clean_package_manager() {
     apt-get clean
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* /var/log/fontconfig.log
 }
