@@ -29,7 +29,6 @@ W="$(mktemp -d)"
 LOOP=
 cleanup() {
     set +e
-    pkill -f -- "$BIN serve-log"
     mountpoint -q "$W/m" && umount "$W/m"
     [ -n "$LOOP" ] && losetup -d "$LOOP"
     rm -rf "$W"
