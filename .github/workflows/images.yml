@@ -17,7 +17,7 @@ on:
         description: these images only (comma-separated names or <platform>-<name>s, each with an optional :<base's tag>, or all)
         required: false
       ps5boot:
-        description: an experiment - the ps5 images take rootfs.tar from this ref (ghcr.io/<owner>/ps5boot:<tag>), not Cargo.lock's psboot-ps5; pushed only with kernel_tag
+        description: an experiment - the ps5 images take rootfs.tar from this ref (ghcr.io/<owner>/ps5boot:<tag>), not build/ps5/psboot-ps5.rev's; pushed only with kernel_tag
         required: false
 
 # A new push to a pull request cancels its older run.
@@ -34,7 +34,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: Containerfile|build/*|Cargo.lock|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
+      paths: Containerfile|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
 
   variants:
     needs: changes
@@ -114,9 +114,8 @@ jobs:
             while read -r f; do
               case $f in
                 *.md) ;;
+                # build/ps5/psboot-ps5.rev among them: the psboot-ps5 commit whose rootfs.tar the ps5 images take.
                 build/ps5/* | build/asahi/*) platforms+=("$(cut -d/ -f2 <<<"$f")") ;;
-                # The psboot-ps5 commit whose rootfs.tar the ps5 images take.
-                Cargo.lock) platforms+=(ps5) ;;
                 build/family-*.sh) families+=("$(sed 's|build/family-\(.*\)\.sh|\1|' <<<"$f")") ;;
                 # A pull request repacks the kernel for these families (Containerfile.repack); rpm takes main's.
                 kernel/deb.sh) families+=(deb) ;;

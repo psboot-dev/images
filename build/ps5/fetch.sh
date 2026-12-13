@@ -1,9 +1,10 @@
 #!/bin/bash
 # What a PS5 image takes from elsewhere, in build/ps5/fetched for platform.sh; run it before the image's podman
-# build. ps5boot/: psboot-ps5's files, rootfs.tar of ghcr.io/<owner>/ps5boot at the psboot-ps5 commit Cargo.lock
-# pins (PS5BOOT=<ref> for another), unpacked; ps5boot.ref: that ref. runtime: the installer's runtime for
-# `ps5-install method` (runtime/), ghcr.io/<owner>/ps5-install-runtime, the owner from GITHUB_REPOSITORY=<owner>/<name>
-# or Cargo.toml's repository; by RUNTIME_DIGEST=sha256:<hex>, its manifest's, when given, else :latest.
+# build. ps5boot/: psboot-ps5's files, rootfs.tar of ghcr.io/<owner>/ps5boot at the psboot-ps5 commit
+# psboot-ps5.rev pins (PS5BOOT=<ref> for another), unpacked; ps5boot.ref: that ref. runtime: the installer's
+# runtime for `ps5-install method` (runtime/), ghcr.io/<owner>/ps5-install-runtime, the owner from
+# GITHUB_REPOSITORY=<owner>/<name> or Cargo.toml's repository; by RUNTIME_DIGEST=sha256:<hex>, its manifest's, when
+# given, else :latest.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -11,9 +12,8 @@ ROOT="$(dirname "$(dirname "$HERE")")"
 D="$HERE/fetched"
 PODMAN="${PODMAN:-podman}"
 
-read -r url rev < <(sed -n 's/^source = "git+\(https:[^#?]*\/psboot-ps5\)\(?[^#]*\)\{0,1\}#\([0-9a-f]*\)"$/\1 \3/p' \
-    "$ROOT/Cargo.lock" | head -1)
-[ -n "${rev:-}" ] || { echo "no psboot-ps5 in Cargo.lock" >&2; exit 1; }
+read -r url rev < "$HERE/psboot-ps5.rev"
+[[ "${rev:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "psboot-ps5.rev: no commit" >&2; exit 1; }
 owner="${url#https://github.com/}"
 PS5BOOT="${PS5BOOT:-ghcr.io/${owner%%/*}/ps5boot:${rev::12}}"
 PS5BOOT="${PS5BOOT,,}"
