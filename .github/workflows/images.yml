@@ -136,6 +136,7 @@ jobs:
               echo "This pull request reaches: platforms ${platforms[*]:-none}, families ${families[*]:-none}, entries $changed"
             fi
           fi
+          reached="$(jq length <<<"$variants")"
           # A platform's first kernel comes from kernel.yml on main. The kernel images may still be private.
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN" >/dev/null
           for p in $(jq -r '[.[].platform] | unique[]' <<<"$variants"); do
@@ -150,7 +151,7 @@ jobs:
               (., "\(.):\($t)"); IN($o | split(",") | .[] | gsub(" "; ""))))]' <<<"$variants")"
           fi
           # A pull request may reach no image; anything else builds at least one.
-          [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$(jq length <<<"$variants")" -gt 0 ] ||
+          [ "$(jq length <<<"$variants")" -gt 0 ] || { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$reached" = 0 ]; } ||
             { echo "::error::no image${ONLY:+ named $ONLY}"; exit 1; }
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
           # Disk images: the PS5's layout only.
