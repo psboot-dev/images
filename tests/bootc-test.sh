@@ -6,7 +6,7 @@
 # back to ostree and to ext4, again, finished, to ostree on btrfs, back, and again.
 # convert-usb: a USB drive's ext4 on ostree to composefs, back, again, and finished; the image needs
 # /usr/lib/ps5boot, whose psboot goes back on the FAT.
-# With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also counts a boot on the installed disk.
+# With PS5BOOT_TESTS=<ps5boot's test binary>, ostree also gives the installed disk's entry its tries.
 # Usage: sudo env PS5_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install with test-hooks> ostree|composefs|convert|convert-usb <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
@@ -49,11 +49,9 @@ if [ "$BACKEND" = ostree ]; then
     if [ -n "${PS5BOOT_TESTS:-}" ]; then
         # Boot counting on it, mounted as ostree mounts /sysroot and, from 2026.1, /boot: read-only, on a
         # file system that is not. `ps5boot load` gives the entry its tries; the image's own ostree still
-        # reads the deployment; psboot counts a boot, and `ps5boot bless` takes the counter off.
+        # reads the deployment. Taking the counter off is `psbootctl bless good`'s, which psboot tests.
         mount -o remount,bind,ro "$W/m"
-        # bless mounts the file system by its UUID's link.
-        [ -e "/dev/disk/by-uuid/$(blkid -o value -s UUID "${LOOP}p1")" ] || udevadm trigger --settle "${LOOP}p1"
-        export PS5BOOT_INSTALLED="$W/m" PS5BOOT_INSTALLED_DEV="${LOOP}p1"
+        export PS5BOOT_INSTALLED="$W/m"
         "$PS5BOOT_TESTS" --exact count::tests::installed_load
         ls "$W"/m/boot/loader/entries/*+3.conf
         mount --bind "$W/m" "$deploy/sysroot"
@@ -63,8 +61,6 @@ if [ "$BACKEND" = ostree ]; then
         umount "$deploy/proc" "$deploy/sysroot"
         echo "$status"
         grep -q " ${deploy##*/}\$" <<<"$status"
-        "$PS5BOOT_TESTS" --exact count::tests::installed_bless
-        if ls "$W"/m/boot/loader/entries/*+*.conf 2>/dev/null; then exit 1; fi
     fi
     umount "$W/m"
     [ ! -e /run/ps5-install-runtime ]
