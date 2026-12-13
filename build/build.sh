@@ -52,7 +52,7 @@ kver() {
 base_lint() {
     echo "::group::bootc container lint of the base image, before the build (its /run and /tmp unseen)"
     if command -v bootc >/dev/null; then
-        bootc container lint --skip nonempty-boot || echo "the base fails bootc container lint"
+        bootc container lint || echo "the base fails bootc container lint"
     else
         echo "no bootc in the base"
     fi
@@ -105,9 +105,6 @@ done
 
 platform_setup
 
-# The ESP's mount point. ostree mounts the root's /boot over it;
-# composefs images lose it with the rest of /boot and mount the ESP on /boot.
-mkdir -p /boot/efi
 for u in system/bootloader-update system/greenboot-healthcheck \
     system/greenboot-set-rollback-trigger user/grub-boot-success; do
     [ -f "/usr/lib/systemd/$u.service" ] || continue
