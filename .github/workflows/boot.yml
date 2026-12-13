@@ -1,7 +1,8 @@
 name: boot
 
-# ps5-install-runtime (where ps5-install runs crates/ps5-bootc-method) and bootc installs through it. The boot files are
-# psboot-ps5's ps5boot.
+# ps5-install-runtime (where ps5-install runs crates/bootc-method) and bootc installs through it, with psboot-ps5's
+# ps5-install and ps5boot's tests from psboot-ps5-test at the commit build/ps5/psboot-ps5.rev pins. The boot files
+# are psboot-ps5's ps5boot.
 
 on:
   push:
@@ -32,7 +33,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|tests/bootc-test.sh|.github/workflows/boot.yml
+      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|.github/workflows/boot.yml
 
   # Tagged by its sources and base image, and src-<its sources> for images.yml. Images name it by its manifest's
   # digest, so a key's manifest is pushed once and stays.
@@ -119,9 +120,12 @@ jobs:
           delete-only-untagged-versions: "true"
           min-versions-to-keep: 0
 
+  # Also by hand: bump starts it on psboot-ps5-bump, whose runtime is main's.
   install:
     needs: runtime
-    if: github.event_name == 'pull_request' || needs.runtime.outputs.built == 'true'
+    if: >-
+      github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
+      needs.runtime.outputs.built == 'true'
     name: install (${{ matrix.backend }})
     runs-on: ubuntu-26.04
     permissions:
@@ -142,11 +146,15 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools >/dev/null
           # ps5-install (with its test-hooks feature's PS5_INSTALL_ overrides) and ps5boot's tests (for boot
-          # counting on the installed disk): psboot-ps5's, at the commit Cargo.lock pins.
-          read -r url rev < <(sed -n 's/^source = "git+\(https:[^#?]*\/psboot-ps5\)\(?[^#]*\)\{0,1\}#\([0-9a-f]*\)"$/\1 \3/p' Cargo.lock | head -1)
-          git init -q work/psboot-ps5 && git -C work/psboot-ps5 fetch -q --depth 1 "$url" "$rev" &&
-            git -C work/psboot-ps5 checkout -q FETCH_HEAD
-          cargo build --quiet --release --locked --manifest-path work/psboot-ps5/Cargo.toml -p ps5-install --features test-hooks
+          # counting on the installed disk): psboot-ps5-test, at the commit build/ps5/psboot-ps5.rev pins.
+          read -r url rev < build/ps5/psboot-ps5.rev
+          owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
+          ps5test="ghcr.io/$owner/psboot-ps5-test:${rev::12}"
+          mkdir -p work/psboot-ps5-test
+          sudo podman artifact pull "$ps5test"
+          sudo podman artifact extract "$ps5test" work/psboot-ps5-test
+          # An artifact's files keep no mode.
+          sudo chmod 0755 work/psboot-ps5-test/ps5-install work/psboot-ps5-test/ps5boot-tests
           # A small bootc image with systemd-boot, which the composefs backend installs.
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-test:fedora-bootc-45-systemd-boot"
           if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
@@ -156,8 +164,8 @@ jobs:
             sudo podman push "$image"
           fi
           if [ "$BACKEND" = convert-usb ]; then
-            # The USB drive's FAT gets psboot from the image: psboot-ps5's ps5boot, at the commit Cargo.lock pins.
-            ps5boot="ghcr.io/$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')/ps5boot:${rev::12}"
+            # The USB drive's FAT gets psboot from the image: psboot-ps5's ps5boot, at the commit psboot-ps5.rev pins.
+            ps5boot="ghcr.io/$owner/ps5boot:${rev::12}"
             image+="-psboot-${rev::12}"
             if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
               mkdir -p work/ps5boot/usr/lib/ps5boot
@@ -171,12 +179,9 @@ jobs:
             fi
           fi
           tests=
-          if [ "$BACKEND" = ostree ]; then
-            tests="$(cargo test --quiet --locked --manifest-path work/psboot-ps5/Cargo.toml -p ps5boot --no-run --message-format=json |
-              jq -r 'select(.profile.test and .executable != null and .target.name == "ps5boot") | .executable')"
-          fi
+          [ "$BACKEND" != ostree ] || tests=work/psboot-ps5-test/ps5boot-tests
           sudo env PS5_INSTALL_RUNTIME="$RUNTIME" PS5BOOT_TESTS="$tests" \
-            bash tests/bootc-test.sh work/psboot-ps5/target/release/ps5-install "$BACKEND" "$image"
+            bash tests/bootc-test.sh work/psboot-ps5-test/ps5-install "$BACKEND" "$image"
 
   # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:
