@@ -41,17 +41,29 @@ jobs:
           # A manifest's digest as the registry serves it, which a copy with --preserve-digests keeps (an OCI image
           # layout's index.json names it).
           digest() { echo "sha256:$(sha256sum < "$1" | cut -d' ' -f1)"; }
-          # The runtime by its manifest's digest: the build of these sources (as images.yml takes it), else the newest.
+          # Each platform's runtime, for its architecture (the arm64 build's tags end in -arm64), by its manifest's
+          # digest: the build of these sources (as images.yml takes it), else the newest; as runtimes["<platform>"].
           # shellcheck disable=SC2046 # one path per word
           src="src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
-          runtime=
-          for t in "$src" latest; do
-            if skopeo inspect --raw "docker://$image:$t" > runtime.json 2>/dev/null; then
-              runtime="$image@$(digest runtime.json)"
-              break
+          runtimes='{}'
+          for platform in $(jq -r 'keys[]' .github/images.json); do
+            case "$platform" in
+              asahi) arch=-arm64 ;;
+              *) arch= ;;
+            esac
+            runtime=
+            for t in "$src$arch" "latest$arch"; do
+              if skopeo inspect --raw "docker://$image:$t" > runtime.json 2>/dev/null; then
+                runtime="$image@$(digest runtime.json)"
+                break
+              fi
+            done
+            if [ -n "$runtime" ]; then
+              runtimes="$(jq -c --arg p "$platform" --arg r "$runtime" '.[$p] = $r' <<< "$runtimes")"
+            else
+              echo "::warning::no $image:latest$arch yet: the catalog names no runtime for $platform"
             fi
           done
-          [ -n "$runtime" ] || echo "::warning::no $image yet: the catalog names no runtime"
           # An images entry's tag is its base's (bazzite:stable -> ps5-bazzite:stable).
           up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
           # A per_release entry's releases: the tags its image has that name one, latest and all-digit ones but a date
@@ -90,13 +102,13 @@ jobs:
           sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
           # Version 3: images by ref, tag and digest, per_release with its image's release tags. Every list here is a
           # bootc one.
-          jq --arg owner "$owner" --arg runtime "$runtime" --argjson releases "$releases" --argjson aliases "$aliases" \
+          jq --arg owner "$owner" --argjson runtimes "$runtimes" --argjson releases "$releases" --argjson aliases "$aliases" \
             --argjson digests "$digests" "$up"'
             def newest: sort_by([. != "latest", -((tonumber?) // 0)]);
             def digest($i): $digests[$i] | if . then {digest: .} else {} end;
             {version: 3, platforms: with_entries(.key as $k | "ghcr.io/\($owner)/\($k)-" as $pre
               | .value |= ({method: "bootc"}
-                + (if $k == "ps5" and $runtime != "" then {runtime: $runtime} else {} end)
+                + ($runtimes[$k] | if . then {runtime: .} else {} end)
                 + (if .images then {images: [.images[] | up as $t | "\(.name):\($t)" as $nt
                     | del(.aliases) + {image: "\($pre)\($nt)", tag: $t} + digest("\($pre)\($nt)")
                     + ($aliases[$k][$nt] | if . then {aliases: .} else {} end)]} else {} end)

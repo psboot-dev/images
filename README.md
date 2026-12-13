@@ -87,7 +87,9 @@ reader needs; nothing is put together from names. `version` is 3 (a reader of an
 
 - `method`: how the list installs. `bootc` (an image installed by bootc) is the only one so far; a list of
   raw disk images would be `disk`, one of root file systems (from kiwi or distrobuilder recipes) `rootfs`;
-- `runtime`: the installer's runtime, `ghcr.io/<owner>/ps5-install-runtime` by digest (`ps5` only);
+- `runtime`: the installer's runtime, `ghcr.io/<owner>/ps5-install-runtime` by the digest of the platform's
+  architecture's manifest (`ps5` amd64, `asahi` arm64), in which the installer runs the method; none before it is
+  pushed;
 - `images`: each entry of `.github/images.json` with its `image` (`ghcr.io/<owner>/<platform>-<name>:<tag>`),
   `tag`, `digest` and `aliases` (those of its image's tags now the same manifest, version-sorted);
 - `per_release`: each entry with its `image` at `latest` (the newest release) and `releases`: the release tags
@@ -98,7 +100,8 @@ A `digest` (`sha256:<hex>`) is the manifest's that the tag named when the catalo
 pushed. It is the digest in the `index.json` of an OCI image layout copied by it (`skopeo copy --preserve-digests
 docker://<image>@<digest> oci:DIR`), which is how an installer finds an image stored for an offline install.
 
-psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image picked with the `runtime`.
+psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image picked with the `runtime`. The
+`asahi` list's `runtime` is for psboot's installer on a Mac ([Apple Silicon](#apple-silicon)).
 
 ## CI
 
