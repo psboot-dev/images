@@ -58,6 +58,18 @@ var_dirs() {
     if [ -s "$conf" ]; then cat "$conf"; else rm "$conf"; fi
 }
 
+# The base's own lint warnings, to tell them from the image's in the log; a base that fails it or lacks bootc is
+# built all the same. /run and /tmp are tmpfs here, so nonempty-run-tmp shows only in the image's.
+base_lint() {
+    echo "::group::bootc container lint of the base image, before the build (its /run and /tmp unseen)"
+    if command -v bootc >/dev/null; then
+        bootc container lint --skip nonempty-boot || echo "the base fails bootc container lint"
+    else
+        echo "no bootc in the base"
+    fi
+    echo "::endgroup::"
+}
+
 # Fixes for one base, each a no-op where what it fixes is missing: before
 # the platform's layer or after it.
 quirks() {
@@ -82,6 +94,7 @@ install_podman() { :; }
 [[ " ${PLATFORM_FAMILIES[*]} " == *" $FAMILY "* ]] ||
     { echo "no $PLATFORM kernel packages for $FAMILY bases" >&2; exit 1; }
 
+base_lint
 quirks before
 # ostree needs exactly one kernel in /usr/lib/modules.
 install_kernel
