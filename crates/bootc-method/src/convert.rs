@@ -273,6 +273,8 @@ pub struct Want {
     pub fs: Option<&'static Filesystem>,
     pub backend: Option<Backend>,
     pub image: Option<String>,
+    /// The OCI image layout image is installed from ([`bootc::oci_dir`]).
+    pub source: Option<String>,
 }
 
 /// The root's backend, and the old install's when a conversion is half way (it waits in [`old_dir`]).
@@ -378,6 +380,9 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     let fs = w.fs.unwrap_or(fs_now);
     let backend = w.backend.unwrap_or(if half.is_some() { other(backend_now) } else { backend_now });
     let p = plan(&now, fs.name, backend).map_err(|e| format!("{root}: {e}"))?;
+    if p.backend.is_none() && w.source.is_some() {
+        return Err("--source: only another backend installs an image".into());
+    }
     let shrink = d.shrink_for_esp.filter(|_| p.shrink);
     let image = match p.backend {
         Some(_) => {
@@ -414,7 +419,11 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     }
     if let (Some(i), Some(b)) = (&image, p.backend) {
         let old = old_dir(backend_now);
-        what.push(format!("installs {i} on {} beside the old install, which stays in /{old} until --finish", b.name()));
+        let from = w.source.as_ref().map_or(String::new(), |s| format!(" from {s}"));
+        what.push(format!(
+            "installs {i}{from} on {} beside the old install, which stays in /{old} until --finish",
+            b.name()
+        ));
     }
     ask(yes, &format!("This {}.", what.join(", ")), "CONVERT")?;
 
@@ -455,7 +464,8 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         // composefs wants fs-verity.
         live("tune2fs", &["-O", "verity", root])?;
     }
-    let b = Beside { image: &image, root, esp: &d.esp, fs, label: &label, from: backend_now, to };
+    let source = w.source.as_deref();
+    let b = Beside { image: &image, source, root, esp: &d.esp, fs, label: &label, from: backend_now, to };
     beside(&b, d.format_esp)?;
     if to == Backend::Composefs && !d.format_esp {
         // bootctl put systemd-boot on an ESP that is the platform's loader's too: the new install's tree, for it.
@@ -470,6 +480,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
 
 struct Beside<'a> {
     image: &'a str,
+    source: Option<&'a str>,
     root: &'a str,
     esp: &'a str,
     fs: &'static Filesystem,
@@ -511,6 +522,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
         }
         let i = Install {
             image: b.image,
+            source: b.source,
             part: b.root,
             esp: Some(b.esp),
             fs: b.fs,

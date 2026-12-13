@@ -180,8 +180,10 @@ How these behave at boot (boot counting, reboots, the menu, `cmdline.txt`) is in
 Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) is made, and converted in place, by
 `ghcr.io/<owner>/ps5-install-runtime`: [`runtime/`](runtime) with this repository's method
 ([`crates/bootc-method`](crates/bootc-method)), which psboot-ps5's `ps5-install` runs by the method contract in
-psboot-ps5's README; the method knows bootc, `ps5-install` the PS5's drives. An installed root follows the image
-and tag it was installed from, and has no user yet: the first-user setup above asks. An image names its runtime in
+psboot-ps5's README; the method knows bootc, `ps5-install` the PS5's drives. The method installs from the registry
+or, given `--source oci:DIR`, from an OCI image layout with that one image (`skopeo copy --preserve-digests
+docker://<image>@<digest> oci:DIR`, by the digest the catalog names), fetching nothing. An installed root follows
+the image and tag it was installed from, from either, and has no user yet: the first-user setup above asks. An image names its runtime in
 `/usr/lib/ps5-install/runtime`. Installing, the M.2 SSD and the payload are in
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5).
 

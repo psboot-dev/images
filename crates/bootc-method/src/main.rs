@@ -17,7 +17,7 @@ const USAGE: &str = "\
 The images' bootc install method, which an installer runs in its runtime (method contract 1).
 
 Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which names the drive's devices):
-  convert DRIVE [--filesystem FS] [--backend BACKEND] [IMAGE]
+  convert DRIVE [--filesystem FS] [--backend BACKEND] [--source oci:DIR] [IMAGE]
                         convert a root in place (the M.2 SSD's from the USB drive's Linux, or the other way):
                         ext4 to btrfs; btrfs back to the ext4 in ext2_saved, losing what was written since;
                         or to another backend, installing IMAGE (default: the one the root follows) beside
@@ -28,8 +28,12 @@ Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which na
   DRIVE: --root DEV --esp DEV --label LABEL [--format-esp] [--shrink-for-esp SECTORS]
 
 Run by the installer:
-  install --image IMAGE --part PART [--esp ESP] --filesystem FS --backend BACKEND --label LABEL [-- BOOTC ARGS]
-  contract              the method contract it speaks";
+  install --image IMAGE [--source oci:DIR] --part PART [--esp ESP] --filesystem FS --backend BACKEND --label LABEL
+          [-- BOOTC ARGS]
+  contract              the method contract it speaks
+
+IMAGE is the registry's, which the installed system follows. --source oci:DIR installs it from DIR, an OCI image
+layout holding that one image (skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:DIR), fetching nothing.";
 
 /// sysexits.h's EX_USAGE.
 const EXIT_USAGE: i32 = 64;
@@ -49,8 +53,8 @@ struct Args {
 }
 
 const SWITCHES: [&str; 6] = ["-y", "--yes", "--rollback", "--finish", "--format-esp", "-h"];
-const INSTALL_OPTS: [&str; 6] = ["image", "part", "esp", "filesystem", "backend", "label"];
-const CONVERT_OPTS: [&str; 6] = ["root", "esp", "label", "shrink-for-esp", "filesystem", "backend"];
+const INSTALL_OPTS: [&str; 7] = ["image", "source", "part", "esp", "filesystem", "backend", "label"];
+const CONVERT_OPTS: [&str; 7] = ["root", "esp", "label", "shrink-for-esp", "filesystem", "backend", "source"];
 
 impl Args {
     fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
@@ -163,12 +167,21 @@ fn convert(a: &Args, image: Option<&str>, yes: bool) -> Res {
     }
     let fs = a.opt("filesystem").map(Filesystem::named).transpose()?;
     let backend = a.opt("backend").map(str::parse).transpose()?;
-    convert::start(&d, &convert::Want { fs, backend, image: image.map(String::from) }, yes)
+    let source = source(a)?.map(String::from);
+    convert::start(&d, &convert::Want { fs, backend, image: image.map(String::from), source }, yes)
+}
+
+/// `--source oci:DIR`'s DIR, which holds an OCI image layout.
+fn source(a: &Args) -> Res<Option<&str>> {
+    let dir = a.opt("source").map(bootc::oci_dir).transpose()?;
+    dir.map(bootc::has_layout).transpose()?;
+    Ok(dir)
 }
 
 fn install(a: &Args) -> Res {
     bootc::install(&Install {
         image: a.need("image")?,
+        source: source(a)?,
         part: a.need("part")?,
         esp: a.opt("esp"),
         fs: Filesystem::named(a.need("filesystem")?)?,
@@ -197,8 +210,28 @@ mod tests {
         let a = p(&["convert", "--root", "r", "--filesytem", "btrfs"]).unwrap();
         assert_eq!(a.unknown(&CONVERT_OPTS), Some("filesytem"));
         let install = ["install", "--image=i", "--part", "p", "--esp", "e", "--filesystem", "f", "--backend", "b"];
-        let a = p(&[&install[..], &["--label", "l", "--", "--karg", "a"]].concat()).unwrap();
+        let a = p(&[&install[..], &["--source", "oci:/s", "--label", "l", "--", "--karg", "a"]].concat()).unwrap();
         assert_eq!(a.unknown(&INSTALL_OPTS), None);
         assert_eq!(a.unknown(&CONVERT_OPTS), Some("image"));
+        assert_eq!((a.opt("image"), a.opt("source")), (Some("i"), Some("oci:/s")));
+        let a = p(&["convert", "--root", "r", "--source=oci:/s", "img"]).unwrap();
+        assert_eq!((a.unknown(&CONVERT_OPTS), a.opt("source")), (None, Some("oci:/s")));
+        assert_eq!(a.words, ["convert", "img"]);
+    }
+
+    #[test]
+    fn sources() {
+        let src =
+            |v: &[&str]| source(&Args::parse(v.iter().map(|s| s.to_string())).unwrap()).map(|d| d.map(String::from));
+        assert_eq!(src(&["install", "--image", "i"]), Ok(None));
+        let e = src(&["install", "--source", "oci:/a:latest"]);
+        assert_eq!(e.err().as_deref(), Some("--source oci:/a:latest: oci:DIR, DIR an absolute path without a colon"));
+        let t = std::env::temp_dir().join(format!("bootc-method-source-{}", std::process::id()));
+        std::fs::create_dir_all(&t).unwrap();
+        let (dir, s) = (t.display().to_string(), format!("oci:{}", t.display()));
+        assert_eq!(src(&["install", "--source", &s]), Err(format!("{dir}: no OCI image layout (no index.json)")));
+        std::fs::write(t.join("index.json"), "{}").unwrap();
+        assert_eq!(src(&["install", "--source", &s]), Ok(Some(dir)));
+        std::fs::remove_dir_all(&t).unwrap();
     }
 }

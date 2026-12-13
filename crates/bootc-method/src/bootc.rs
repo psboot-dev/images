@@ -70,7 +70,10 @@ impl Filesystem {
 }
 
 pub struct Install<'a> {
+    /// What the installed system follows: a registry's image.
     pub image: &'a str,
+    /// The OCI image layout it is installed from ([`oci_dir`]); none: the registry.
+    pub source: Option<&'a str>,
     pub part: &'a str,
     pub esp: Option<&'a str>,
     pub fs: &'static Filesystem,
@@ -144,9 +147,13 @@ fn has_entry(root: &Path) -> Res {
 pub fn deploy(i: &Install) -> Res {
     // bootc finds the ESP with lsblk, which reads udev's database: the platform's, where udev cannot read the table.
     platform(&["devices", i.part])?;
-    log(&format!("bootc install to-filesystem from {}; the download goes straight onto {}", i.image, i.part));
+    let how = match i.source {
+        Some(dir) => format!("of {} from {dir}, fetching nothing,", i.image),
+        None => format!("from {}; the download goes straight", i.image),
+    };
+    log(&format!("bootc install to-filesystem {how} onto {}", i.part));
     let (source, target_ref) =
-        (format!("--source-imgref=registry:{}", i.image), format!("--target-imgref={}", i.image));
+        (format!("--source-imgref={}", source_imgref(i)), format!("--target-imgref={}", i.image));
     let spec = format!("--root-mount-spec=LABEL={}", i.label);
     let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--skip-fetch-check"];
     args.extend(backend_args(i.backend));
@@ -155,6 +162,31 @@ pub fn deploy(i: &Install) -> Res {
     args.push(TARGET);
     // An SELinux host where bootc still cannot enter install_t: permissive while it installs.
     live_env("bootc", &args, &[("BOOTC_SETENFORCE0_FALLBACK", "1")])
+}
+
+/// bootc's source, in containers-image's syntax: the registry's image, or the OCI image layout's only image.
+fn source_imgref(i: &Install) -> String {
+    match i.source {
+        Some(dir) => format!("oci:{dir}"),
+        None => format!("registry:{}", i.image),
+    }
+}
+
+/// `--source oci:DIR`'s DIR: an absolute path without a colon, which containers-image would take for the image's
+/// name in the layout (`org.opencontainers.image.ref.name`); without one it takes the layout's only image.
+pub fn oci_dir(source: &str) -> Res<&str> {
+    match source.strip_prefix("oci:") {
+        Some(dir) if dir.starts_with('/') && !dir.contains(':') => Ok(dir),
+        _ => Err(format!("--source {source}: oci:DIR, DIR an absolute path without a colon")),
+    }
+}
+
+/// dir holds an OCI image layout, before anything is written; containers-image refuses one of several images.
+pub fn has_layout(dir: &str) -> Res {
+    match Path::new(dir).join("index.json").is_file() {
+        true => Ok(()),
+        false => Err(format!("{dir}: no OCI image layout (no index.json)")),
+    }
 }
 
 /// composefs: kernels and entries go to the ESP on the root's disk, for systemd-boot, which the platform's loader
@@ -221,6 +253,27 @@ mod tests {
         fs::write(dir.join("ostree-1.conf"), "title x\n").unwrap();
         assert_eq!(has_entry(&t), Ok(()));
         fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn sources() {
+        assert_eq!(oci_dir("oci:/run/ps5-install/source"), Ok("/run/ps5-install/source"));
+        for bad in ["oci:/a/b:latest", "oci:rel", "oci:", "registry:ghcr.io/a/b", "/a/b", "oci-archive:/a.tar"] {
+            assert_eq!(oci_dir(bad), Err(format!("--source {bad}: oci:DIR, DIR an absolute path without a colon")));
+        }
+        let mut i = Install {
+            image: "ghcr.io/a/ps5-b:stable",
+            source: None,
+            part: "/dev/p",
+            esp: None,
+            fs: &EXT4,
+            backend: Backend::Ostree,
+            label: "l",
+            args: &[],
+        };
+        assert_eq!(source_imgref(&i), "registry:ghcr.io/a/ps5-b:stable");
+        i.source = Some("/run/s");
+        assert_eq!(source_imgref(&i), "oci:/run/s");
     }
 
     #[test]
