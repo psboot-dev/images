@@ -354,9 +354,10 @@ jobs:
           echo "digest=${digests[0]}" >> "$GITHUB_OUTPUT"
           # Keyless: Fulcio's certificate names this workflow and ref, Rekor logs it.
           # The .sig tag format: containers/image (podman, skopeo, bootc) checks no other.
-          cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+          # The token per command: cosign login stores it in ~/.docker/config.json.
           for d in $(printf '%s\n' "${digests[@]}" | sort -u); do
-            cosign sign --yes --new-bundle-format=false --use-signing-config=false "$IMAGE@$d"
+            cosign sign --yes --new-bundle-format=false --use-signing-config=false \
+              --registry-username "$GITHUB_ACTOR" --registry-password "$GITHUB_TOKEN" "$IMAGE@$d"
           done
 
       # On a pull request too, which pushes none: it shows what main would.
