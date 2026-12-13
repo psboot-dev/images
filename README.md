@@ -80,17 +80,20 @@ an entry in `.github/images.json`, and a runner for its architecture in
 
 The catalog workflow publishes `catalog.json` (and `images.json`) on Pages:
 [images.psboot.dev/catalog.json](https://images.psboot.dev/catalog.json), shown by
-[images.psboot.dev](https://images.psboot.dev/) ([`web/index.html`](web/index.html)). It is
-`.github/images.json` with, per platform:
+[images.psboot.dev](https://images.psboot.dev/) ([`web/index.html`](web/index.html)). It says everything a
+reader needs; nothing is put together from names. `version` is 2 (a reader of another version stops), and
+`platforms` has, per platform of `.github/images.json`:
 
-- `prefix`: `ghcr.io/<owner>/<platform>-`;
-- each `images` entry's `tag`, and its `aliases`: those of its image's tags now the same manifest, version-sorted;
-  `per_release` as it is;
+- `method`: how the list installs. `bootc` (an image installed by bootc) is the only one so far; a list of
+  raw disk images would be `disk`, one of root file systems (from kiwi or distrobuilder recipes) `rootfs`;
 - `runtime`: the installer's runtime, `ghcr.io/<owner>/ps5-install-runtime` by digest (`ps5` only);
-- `disks`: each disk image's manifest digest by `<name>:<tag>`, every tag of a `per_release` one
-  (`ps5` only, for now the only platform with disk images).
+- `images`: each entry of `.github/images.json` with its `image` (`ghcr.io/<owner>/<platform>-<name>:<tag>`),
+  `tag`, `aliases` (those of its image's tags now the same manifest, version-sorted) and `disk`, its disk image
+  by digest (`ghcr.io/<owner>/<platform>-<name>-disk:<tag>@sha256:…`) when one is built;
+- `per_release`: each entry with its `image` at `latest` (the newest release) and `releases`: those with a disk
+  image, `latest` first, then the newest, each with its `tag`, `image` and `disk`.
 
-psboot-ps5's payload reads the `ps5` entry and installs a disk image by its digest.
+psboot-ps5's payload reads the `ps5` list and installs a disk image by its digest.
 
 ## CI
 

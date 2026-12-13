@@ -1,7 +1,7 @@
 name: catalog
 
-# The image lists by platform (ps5, asahi) on Pages (https://images.psboot.dev/catalog.json), the CATALOG
-# psboot-ps5's payload reads (its ps5 entry), and web/index.html, which shows them (https://images.psboot.dev/).
+# The image lists by platform (ps5, asahi) on Pages (https://images.psboot.dev/catalog.json, version 2), the
+# CATALOG psboot-ps5's payload reads (its ps5 list), and web/index.html, which shows them (https://images.psboot.dev/).
 
 on:
   push:
@@ -51,15 +51,15 @@ jobs:
           [ -n "$runtime" ] || echo "::warning::no $image yet: the catalog names no runtime"
           # An images entry's tag is its base's (bazzite:stable -> ps5-bazzite:stable).
           up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
-          # Each disk image by its manifest's digest, as disks["<name>:<tag>"]; one not built yet is left out. The
-          # images entries' tags only, every tag of a per_release one.
+          # Each disk image by its manifest's digest, as disks["<platform>"]["<name>:<tag>"] = <its ref>:<tag>@<digest>;
+          # one not built yet is left out. The images entries' tags only, every tag of a per_release one.
           disks='{}'
           while read -r platform name tags; do
             repo="ghcr.io/$owner/$platform-$name-disk"
             for t in ${tags:-$(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null | jq -r '.Tags[]?')}; do
               skopeo inspect --raw "docker://$repo:$t" < /dev/null > disk.json 2>/dev/null || continue
               disks="$(jq -c --arg p "$platform" --arg k "$name:$t" \
-                --arg d "sha256:$(sha256sum < disk.json | cut -d' ' -f1)" '.[$p][$k] = $d' <<< "$disks")"
+                --arg d "$repo:$t@sha256:$(sha256sum < disk.json | cut -d' ' -f1)" '.[$p][$k] = $d' <<< "$disks")"
             done
           done < <(jq -r "$up"'to_entries[] | .key as $p | .value | (.images // [] | group_by(.name)[] |
             "\($p) \(.[0].name) \(map(up) | join(" "))"), (.per_release[]? | "\($p) \(.name)")' .github/images.json)
@@ -80,11 +80,21 @@ jobs:
           mkdir site
           cp .github/images.json site/images.json
           sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
+          # Version 2: what a reader needs is stated, nothing is put together from names. Every list here is a bootc one.
           jq --arg owner "$owner" --arg runtime "$runtime" --argjson disks "$disks" --argjson aliases "$aliases" "$up"'
-            with_entries(.key as $k | .value |= {prefix: "ghcr.io/\($owner)/\($k)-"} + . | .value.images[]? |= (. + {tag: up}
-              | $aliases[$k]["\(.name):\(.tag)"] as $a | del(.aliases) + if $a then {aliases: $a} else {} end))
-             | if $runtime != "" then .ps5.runtime = $runtime else . end
-             | . * ($disks | map_values({disks: .}))' \
+            def newest: sort_by([.tag != "latest", -((.tag | tonumber?) // 0)]);
+            {version: 2, platforms: with_entries(.key as $k | "ghcr.io/\($owner)/\($k)-" as $pre | ($disks[$k] // {}) as $d
+              | .value |= ({method: "bootc"}
+                + (if $k == "ps5" and $runtime != "" then {runtime: $runtime} else {} end)
+                + (if .images then {images: [.images[] | up as $t | "\(.name):\($t)" as $nt
+                    | del(.aliases) + {image: "\($pre)\(.name):\($t)", tag: $t}
+                    + ($aliases[$k][$nt] | if . then {aliases: .} else {} end)
+                    + ($d[$nt] | if . then {disk: .} else {} end)]} else {} end)
+                + (if .per_release then {per_release: [.per_release[] | .name as $n | "\($pre)\($n)" as $r
+                    | . + {image: "\($r):latest"}
+                    + ([$d | to_entries[] | (.key | ltrimstr("\($n):")) as $t | select(.key == "\($n):\($t)")
+                        | {tag: $t, image: "\($r):\($t)", disk: .value}] | newest
+                       | if length > 0 then {releases: .} else {} end)]} else {} end)))}' \
             .github/images.json > site/catalog.json
           cat site/catalog.json
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
