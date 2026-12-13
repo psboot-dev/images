@@ -1,17 +1,9 @@
-//! A root converted in place, on the M.2 SSD or the USB drive: ext4 to btrfs (btrfs-convert), ostree to composefs
-//! (an ESP after the M.2 SSD's root if it has none, the image installed beside the old install, whose /var and
-//! changes to /etc come along), or both. The old install stays in /ps5-ostree, ext4's copy in ext2_saved, until
-//! `--finish`. Runs in the runtime, which has the tools.
-use crate::bootc::{self, Install, live};
-use ps5_install::m2::{self, disk_path, layout, open_disk, part};
-use ps5_install::runtime::TARGET;
-use ps5_install::{Res, ask, log, ok, out, run, wait_for, with_mounted, with_mounted_as};
-use ps5_platform::backend::Backend;
-use ps5_platform::filesystem::{EXT4, Filesystem};
-use ps5_platform::origin::image_ref;
-use ps5_platform::probe::probe;
-use ps5_platform::root::{EFI_MOUNT, M2_ESP, M2_ROOT, USB_FAT, USB_ROOT};
-use ps5_platform::{dev_name, gpt, part_path};
+//! A root converted in place, on the devices the installer names: ext4 to btrfs (btrfs-convert), ostree to
+//! composefs (the image installed beside the old install, whose /var and changes to /etc come along, with an ESP
+//! the platform makes after the root when there is none), or both. The old install stays in /ps5-ostree, ext4's
+//! copy in ext2_saved, until `--finish`. Runs in the runtime, which has the tools.
+use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET, image_ref};
+use crate::sys::{Res, ask, live, log, ok, out, platform, probe, run, unused, with_mounted, with_mounted_as};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -262,150 +254,25 @@ fn var_of(root: &Path, dep: &Path, b: Backend) -> PathBuf {
     }
 }
 
-const BLKPG: libc::Ioctl = 0x1269;
-const BLKPG_ADD_PARTITION: i32 = 1;
-const BLKPG_DEL_PARTITION: i32 = 2;
-const BLKPG_RESIZE_PARTITION: i32 = 3;
-
-#[repr(C)]
-struct BlkpgPart {
-    start: i64,
-    length: i64,
-    pno: i32,
-    devname: [u8; 64],
-    volname: [u8; 64],
-}
-
-#[repr(C)]
-struct BlkpgArg {
-    op: i32,
-    flags: i32,
-    datalen: i32,
-    data: *mut BlkpgPart,
-}
-
-/// The kernel's partitions n, first..=last (LBA), as the table now says. The
-/// PS5 kernel re-reads the SSD's table when the writer closes it; others
-/// (a test's loop disk) cannot read it, so BLKPG tells them.
-fn kernel_parts(parts: &[(u32, u64, u64)]) -> Res {
-    let disk = disk_path()?;
-    ok("udevadm", &["settle", "--timeout=10"]);
-    let name = dev_name(&disk).ok_or_else(|| format!("{disk}: no such device"))?;
-    let now = |n: u32| -> Option<(u64, u64)> {
-        let p = part_path(&format!("/sys/class/block/{name}"), n);
-        let v = |f: &str| fs::read_to_string(format!("{p}/{f}")).ok()?.trim().parse::<u64>().ok();
-        Some((v("start")?, v("size")?))
-    };
-    let f = File::open(&disk).map_err(|e| format!("{disk}: {e}"))?;
-    for &(n, first, last) in parts {
-        let want = (first, last - first + 1);
-        let have = now(n);
-        if have == Some(want) {
-            continue;
-        }
-        let mut p = BlkpgPart {
-            start: (first * 512) as i64,
-            length: (want.1 * 512) as i64,
-            pno: n as i32,
-            devname: [0; 64],
-            volname: [0; 64],
-        };
-        let mut call = |op: i32| {
-            let a = BlkpgArg { op, flags: 0, datalen: size_of::<BlkpgPart>() as i32, data: &mut p };
-            unsafe { libc::ioctl(f.as_raw_fd(), BLKPG, &a) }
-        };
-        let r = match have {
-            Some((s, _)) if s == first => call(BLKPG_RESIZE_PARTITION),
-            Some(_) => {
-                call(BLKPG_DEL_PARTITION);
-                call(BLKPG_ADD_PARTITION)
-            }
-            None => call(BLKPG_ADD_PARTITION),
-        };
-        let path = part(n)?;
-        if r != 0 || !wait_for(10, || now(n) == Some(want) && Path::new(&path).exists()) {
-            return Err(format!(
-                "the kernel did not take partition {n} as LBA {first}..{last}: {}; boot again and run convert again",
-                io::Error::last_os_error()
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Which drive's root to convert.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Target {
-    /// The M.2 SSD: its root and ESP as `ps5-install init` makes them; run from the USB drive's Linux.
-    M2,
-    /// The USB drive: its root, and its FAT as the ESP; run from the M.2 SSD's Linux.
-    Usb,
-}
-
-impl std::str::FromStr for Target {
-    type Err = String;
-
-    fn from_str(s: &str) -> Res<Target> {
-        match s {
-            "m2" => Ok(Target::M2),
-            "usb" => Ok(Target::Usb),
-            _ => Err(format!("target {s}: m2 or usb")),
-        }
-    }
+/// The installer's devices: the root, and the ESP for composefs (it may hold the platform's loader).
+pub struct Drive {
+    pub root: String,
+    pub esp: String,
+    /// The root's label where its file system has none.
+    pub label: String,
+    /// The ESP holds nothing to keep: a composefs install makes its file system.
+    pub format_esp: bool,
+    /// There is no ESP yet: the root shrinks to this many sectors for the one the platform makes after it.
+    pub shrink_for_esp: Option<u64>,
+    /// The user's command for convert on this drive, for the hints.
+    pub again: String,
 }
 
 /// What `convert` is asked for: None keeps what the root has.
 pub struct Want {
-    pub target: Target,
     pub fs: Option<&'static Filesystem>,
     pub backend: Option<Backend>,
     pub image: Option<String>,
-}
-
-/// The drive: its root and ESP, and for an M.2 SSD without an ESP, where the root has to end for one.
-struct Drive {
-    root: String,
-    esp: String,
-    /// M.2 SSD: (last LBA, the root's first and last LBA, the ESP's last LBA), and whether the ESP is there.
-    m2: Option<((u64, u64, u64, u64), bool)>,
-}
-
-/// The partition named name on a disk other than the M.2 SSD, as the kernel lists it.
-fn usb_part(name: &str) -> Res<String> {
-    let mut found = vec![];
-    for e in fs::read_dir("/sys/class/block").into_iter().flatten().flatten() {
-        let uevent = fs::read_to_string(e.path().join("uevent")).unwrap_or_default();
-        let dev = e.file_name().to_string_lossy().into_owned();
-        if !dev.starts_with("nvme") && uevent.lines().any(|l| l == format!("PARTNAME={name}")) {
-            found.push(format!("/dev/{dev}"));
-        }
-    }
-    match &found[..] {
-        [one] => Ok(one.clone()),
-        [] => Err(format!("no USB drive with a partition named {name}")),
-        _ => Err(format!("more than one partition named {name}; unplug all USB drives but one")),
-    }
-}
-
-fn drive(target: Target) -> Res<Drive> {
-    if target == Target::Usb {
-        return Ok(Drive { root: usb_part(USB_ROOT)?, esp: usb_part(USB_FAT)?, m2: None });
-    }
-    let disk = disk_path()?;
-    let (d, last_lba) = open_disk(false)?;
-    drop(d);
-    // Checked as the kernel checks it, before anything is changed: add_esp writes only such a table again. Not
-    // on a disk with an ordinary GPT, which is the one the kernel reads there.
-    let table = gpt::ps5_table(Path::new(&disk), 512)
-        .and_then(|_| gpt::read_layout(&File::open(&disk).ok()?, gpt::PS5_HEADER_LBA, 512));
-    let (_, table) = table.ok_or_else(|| format!("{disk} has no PS5 M.2 GPT that passes its checks"))?;
-    let p1 = table.iter().find(|e| e.n == 1 && e.name == M2_ROOT).ok_or_else(|| format!("{disk} has no {M2_ROOT}"))?;
-    let has_esp = table.iter().any(|e| e.n == 2 && e.kind == gpt::ESP && e.name == M2_ESP);
-    let (start, end, esp_end) = layout(last_lba);
-    if p1.first_lba != start || (!has_esp && p1.last_lba < end) || table.iter().any(|e| e.n > 2) {
-        return Err(format!("{disk}'s partitions are not as ps5-install init makes them"));
-    }
-    Ok(Drive { root: part(1)?, esp: part(2)?, m2: Some(((last_lba, start, end, esp_end), has_esp)) })
 }
 
 /// The root's backend, and the old install's when a conversion is half way (it waits in [`old_dir`]).
@@ -493,30 +360,25 @@ fn plan(now: &Now, fs: &str, backend: Backend) -> Res<Plan> {
     Ok(Plan { fs, backend: to_backend, shrink })
 }
 
-pub fn start(w: &Want, yes: bool) -> Res {
-    let d = drive(w.target)?;
+pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     let root = d.root.as_str();
-    // Not the running system's: exclusive, as nothing on it may be mounted.
-    drop(ps5_install::open(root, "", false)?);
-    let found = probe(Path::new(root)).ok_or_else(|| format!("{root}: no file system"))?;
-    let fs_now = Filesystem::named(found.kind)?;
-    let default = if w.target == Target::M2 { M2_ROOT } else { USB_ROOT };
-    let label = if found.label.is_empty() { default.to_string() } else { found.label.clone() };
+    // Not the running system's: nothing on it may be mounted.
+    unused(root)?;
+    let (kind, label) = probe(root)?;
+    let fs_now = Filesystem::named(&kind)?;
+    let label = if label.is_empty() { d.label.clone() } else { label };
     let (backend_now, half) = backend_of(root)?;
     let mut saved = false;
     with_mounted_as(root, &["-o", "ro"], |m| {
         saved = m.join(SAVED).is_dir();
         Ok(())
     })?;
-    let esp = !matches!(d.m2, Some((_, false)));
+    let esp = d.shrink_for_esp.is_none();
     let now = Now { fs: fs_now.name, backend: backend_now, half_way: half.is_some(), saved, esp };
     let fs = w.fs.unwrap_or(fs_now);
     let backend = w.backend.unwrap_or(if half.is_some() { other(backend_now) } else { backend_now });
     let p = plan(&now, fs.name, backend).map_err(|e| format!("{root}: {e}"))?;
-    let shrink = match d.m2 {
-        Some(((_, start, end, _), false)) if p.shrink => Some(end - start + 1),
-        _ => None,
-    };
+    let shrink = d.shrink_for_esp.filter(|_| p.shrink);
     let image = match p.backend {
         Some(_) => {
             let mut old = None;
@@ -556,7 +418,7 @@ pub fn start(w: &Want, yes: bool) -> Res {
     }
     ask(yes, &format!("This {}.", what.join(", ")), "CONVERT")?;
 
-    if let (Some(sectors), Some(((last_lba, start, end, esp_end), _))) = (shrink, d.m2) {
+    if let Some(sectors) = shrink {
         if fs_now.name == EXT4.name {
             // Whatever it fixes: the check after it must find nothing.
             let _ = live("e2fsck", &["-f", "-y", root]);
@@ -569,13 +431,8 @@ pub fn start(w: &Want, yes: bool) -> Res {
                 live("btrfs", &["filesystem", "resize", &(sectors * 512).to_string(), &m.to_string_lossy()])
             })?;
         }
-        let (dev, _) = open_disk(true)?;
-        log(&format!("adding {}, the ESP", d.esp));
-        m2::add_esp(&dev.f, last_lba, m2::guid()?).map_err(|e| format!("{}: {e}", disk_path().unwrap_or_default()))?;
-        drop(dev);
-        kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
-    } else if let Some(((_, start, end, esp_end), true)) = d.m2 {
-        kernel_parts(&[(1, start, end), (2, end + 1, esp_end)])?;
+        // The platform's: the partition table, and the kernel told.
+        platform(&["esp"])?;
     }
     match p.fs {
         Some(FsStep::ToBtrfs) => {
@@ -599,15 +456,15 @@ pub fn start(w: &Want, yes: bool) -> Res {
         live("tune2fs", &["-O", "verity", root])?;
     }
     let b = Beside { image: &image, root, esp: &d.esp, fs, label: &label, from: backend_now, to };
-    // A new ESP on the M.2 SSD is made empty; the USB drive's FAT keeps its files.
-    beside(&b, d.m2.is_some())?;
-    if w.target == Target::Usb && to == Backend::Composefs {
-        usb_boot_files(&d.esp)?;
+    beside(&b, d.format_esp)?;
+    if to == Backend::Composefs && !d.format_esp {
+        // bootctl put systemd-boot on an ESP that is the platform's loader's too: the new install's tree, for it.
+        bootc::mount_deployment("/deployment")?;
+        bootc::write_tree("/deployment")?;
     }
     unsafe { libc::sync() };
-    let t = if w.target == Target::M2 { "m2" } else { "usb" };
-    log(&format!("done: start Linux from it; when it works: sudo ps5-install method convert --target {t} --finish"));
-    log(&format!("if it does not: sudo ps5-install method convert --target {t} --rollback, from the other drive"));
+    log(&format!("done: start Linux from it; when it works: {} --finish", d.again));
+    log(&format!("if it does not: {} --rollback, from the other drive", d.again));
     Ok(())
 }
 
@@ -650,7 +507,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
         // bootc wants an empty root: directories that are mount points pass.
         let hide: Vec<PathBuf> = KEEP.iter().map(|n| t.join(n)).filter(|p| p.is_dir()).collect();
         for h in &hide {
-            run("mount", &["-t", "tmpfs", "-o", "size=1M,mode=0700", "tmpfs", &h.to_string_lossy()], 0)?;
+            run("mount", &["-t", "tmpfs", "-o", "size=1M,mode=0700", "tmpfs", &h.to_string_lossy()])?;
         }
         let i = Install {
             image: b.image,
@@ -667,7 +524,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
         }
         d?;
         // bootc leaves it read-only.
-        run("mount", &["-o", "remount,rw", TARGET], 0)?;
+        run("mount", &["-o", "remount,rw", TARGET])?;
         if b.to == Backend::Ostree {
             // boot-efi.mount's mount point, as in the disk images.
             fs::create_dir_all(t.join(EFI_MOUNT)).map_err(|e| format!("{EFI_MOUNT}: {e}"))?;
@@ -704,25 +561,10 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
     Ok(())
 }
 
-/// The USB drive's FAT is the loader's: bootctl put systemd-boot there, psboot goes back, from the new install.
-fn usb_boot_files(fat: &str) -> Res {
-    let d = Path::new("/deployment");
-    fs::create_dir_all(d).map_err(err(d))?;
-    run("bootc", &["install", "mount", &format!("--sysroot={TARGET}"), "--latest", "--read-only", "/deployment"], 0)?;
-    let r = (|| {
-        let efi = ps5_install::root::image_psboot(d)?;
-        log("FAT partition: the new install's psboot");
-        with_mounted(fat, |m| ps5_install::shipped_boot_files(m, &efi))
-    })();
-    let _ = Command::new("umount").arg(d).status();
-    r
-}
-
 /// The root mounted, for f, with the backend whose old install waits there, if any.
-fn with_root(target: Target, f: impl FnOnce(&Path, Option<Backend>) -> Res) -> Res {
-    let root = drive(target)?.root;
-    drop(ps5_install::open(&root, "", false)?);
-    with_mounted(&root, |m| {
+fn with_root(root: &str, f: impl FnOnce(&Path, Option<Backend>) -> Res) -> Res {
+    unused(root)?;
+    with_mounted(root, |m| {
         let half = Backend::ALL.into_iter().find(|&b| m.join(old_dir(b)).is_dir());
         if half.is_none() && !m.join(SAVED).is_dir() {
             return Err(format!("{root} has no old install and no {SAVED}: nothing converted"));
@@ -732,10 +574,9 @@ fn with_root(target: Target, f: impl FnOnce(&Path, Option<Backend>) -> Res) -> R
 }
 
 /// Back to the old install; the file system stays (btrfs -> ext4 is a convert of its own).
-pub fn rollback(target: Target, yes: bool) -> Res {
-    let esp = drive(target)?.esp;
+pub fn rollback(d: &Drive, yes: bool) -> Res {
     let mut dropped = None;
-    with_root(target, |m, half| {
+    with_root(&d.root, |m, half| {
         let Some(from) = half else {
             return Err("no old install waits there: --filesystem ext4 brings back ext4".into());
         };
@@ -754,7 +595,7 @@ pub fn rollback(target: Target, yes: bool) -> Res {
         Ok(())
     })?;
     if dropped == Some(Backend::Composefs) {
-        drop_composefs_boot(&esp)?;
+        drop_composefs_boot(&d.esp)?;
     }
     Ok(())
 }
@@ -779,10 +620,9 @@ fn put_back(m: &Path, from: Backend, old: &Old) -> Res {
     fs::remove_dir(&old_root).map_err(err(&old_root))
 }
 
-pub fn finish(target: Target, yes: bool) -> Res {
-    let esp = drive(target)?.esp;
+pub fn finish(d: &Drive, yes: bool) -> Res {
     let mut from = None;
-    with_root(target, |m, half| {
+    with_root(&d.root, |m, half| {
         from = half;
         if let Some(from) = half {
             let old_root = m.join(old_dir(from));
@@ -801,13 +641,13 @@ pub fn finish(target: Target, yes: bool) -> Res {
             fs::remove_dir_all(&old_root).map_err(err(&old_root))?;
         }
         if m.join(SAVED).is_dir() {
-            run("btrfs", &["subvolume", "delete", &m.join(SAVED).to_string_lossy()], 0)?;
+            run("btrfs", &["subvolume", "delete", &m.join(SAVED).to_string_lossy()])?;
         }
         log("the old install and ext4's copy are gone");
         Ok(())
     })?;
     if from == Some(Backend::Composefs) {
-        drop_composefs_boot(&esp)?;
+        drop_composefs_boot(&d.esp)?;
     }
     Ok(())
 }

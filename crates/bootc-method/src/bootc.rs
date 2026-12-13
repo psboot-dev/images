@@ -1,0 +1,208 @@
+//! `install`: the file systems, then `bootc install to-filesystem`; bootc's backends and the file systems a root
+//! can have.
+use crate::sys::{Res, live_env, log, ok, platform, run};
+use std::fs;
+use std::path::Path;
+use std::str::FromStr;
+
+/// Where the root is mounted, writable, when the method is done; the installer labels it.
+pub const TARGET: &str = "/target";
+/// The installed system's tree, written when the method is done.
+pub const TREE: &str = "/run/ps5-install/tree";
+/// boot-efi.mount's mount point, as in the disk images.
+pub const EFI_MOUNT: &str = "boot/efi";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Ostree,
+    Composefs,
+}
+
+impl Backend {
+    pub const ALL: [Backend; 2] = [Backend::Ostree, Backend::Composefs];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::Ostree => "ostree",
+            Backend::Composefs => "composefs",
+        }
+    }
+}
+
+impl FromStr for Backend {
+    type Err = String;
+
+    fn from_str(name: &str) -> Res<Backend> {
+        Backend::ALL
+            .into_iter()
+            .find(|b| b.name() == name)
+            .ok_or_else(|| format!("backend {name}: ostree or composefs"))
+    }
+}
+
+pub struct Filesystem {
+    pub name: &'static str,
+    /// mkfs.<name>'s options: overwrite whatever is there, and for ext4 fs-verity, which composefs wants.
+    pub mkfs: &'static [&'static str],
+    pub mount_options: &'static str,
+    /// Kernel arguments that mount the root with mount_options.
+    pub kargs: &'static [&'static str],
+}
+
+pub static EXT4: Filesystem =
+    Filesystem { name: "ext4", mkfs: &["-F", "-O", "verity"], mount_options: "defaults", kargs: &[] };
+static BTRFS: Filesystem = Filesystem {
+    name: "btrfs",
+    mkfs: &["-f"],
+    mount_options: "compress=zstd:1",
+    kargs: &["rootflags=compress=zstd:1"],
+};
+static XFS: Filesystem = Filesystem { name: "xfs", mkfs: &["-f"], mount_options: "defaults", kargs: &[] };
+
+impl Filesystem {
+    pub fn named(name: &str) -> Res<&'static Filesystem> {
+        [&EXT4, &BTRFS, &XFS]
+            .into_iter()
+            .find(|f| f.name == name)
+            .ok_or_else(|| format!("filesystem {name}: ext4, btrfs or xfs"))
+    }
+}
+
+pub struct Install<'a> {
+    pub image: &'a str,
+    pub part: &'a str,
+    pub esp: Option<&'a str>,
+    pub fs: &'static Filesystem,
+    pub backend: Backend,
+    pub label: &'a str,
+    /// More for bootc install.
+    pub args: &'a [String],
+}
+
+pub fn mkfs_esp(esp: &str) -> Res {
+    log(&format!("making a FAT file system on {esp}, the ESP"));
+    run("mkfs.vfat", &["-F", "32", esp])
+}
+
+/// part mounted at [`TARGET`].
+pub fn mount_target(part: &str, fs: &Filesystem) -> Res {
+    fs::create_dir_all(TARGET).map_err(|e| format!("{TARGET}: {e}"))?;
+    run("mount", &["-t", fs.name, "-o", fs.mount_options, part, TARGET])
+}
+
+/// The composefs install's deployment mounted, read-only, at d.
+pub fn mount_deployment(d: &str) -> Res {
+    fs::create_dir_all(d).map_err(|e| format!("{d}: {e}"))?;
+    run("bootc", &["install", "mount", &format!("--sysroot={TARGET}"), "--latest", "--read-only", d])
+}
+
+pub fn write_tree(tree: &str) -> Res {
+    let dir = Path::new(TREE).parent().unwrap();
+    fs::create_dir_all(dir).and_then(|_| fs::write(TREE, tree)).map_err(|e| format!("{TREE}: {e}"))
+}
+
+pub fn install(i: &Install) -> Res {
+    if let Some(esp) = i.esp {
+        mkfs_esp(esp)?;
+    }
+    log(&format!("making a {} file system on {}", i.fs.name, i.part));
+    run(&format!("mkfs.{}", i.fs.name), &[i.fs.mkfs, &[i.part]].concat())?;
+    // The new file systems' change events, before bootc looks at them.
+    ok("udevadm", &["settle", "--timeout=10"]);
+    mount_target(i.part, i.fs)?;
+    deploy(i)?;
+    // bootc leaves it read-only; the installer labels it.
+    run("mount", &["-o", "remount,rw", TARGET])?;
+    let tree = match i.backend {
+        Backend::Composefs => {
+            let d = "/deployment";
+            mount_deployment(d)?;
+            d.to_string()
+        }
+        Backend::Ostree => {
+            let efi = Path::new(TARGET).join(EFI_MOUNT);
+            fs::create_dir_all(&efi).map_err(|e| format!("{}: {e}", efi.display()))?;
+            TARGET.to_string()
+        }
+    };
+    write_tree(&tree)
+}
+
+/// `bootc install to-filesystem` onto [`TARGET`], mounted.
+pub fn deploy(i: &Install) -> Res {
+    // bootc finds the ESP with lsblk, which reads udev's database: the platform's, where udev cannot read the table.
+    platform(&["devices", i.part])?;
+    log(&format!("bootc install to-filesystem from {}; the download goes straight onto {}", i.image, i.part));
+    let (source, target_ref) =
+        (format!("--source-imgref=registry:{}", i.image), format!("--target-imgref={}", i.image));
+    let spec = format!("--root-mount-spec=LABEL={}", i.label);
+    let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--skip-fetch-check"];
+    args.extend(backend_args(i.backend));
+    args.extend(i.fs.kargs.iter().flat_map(|k| ["--karg", k]));
+    args.extend(i.args.iter().map(String::as_str));
+    args.push(TARGET);
+    // An SELinux host where bootc still cannot enter install_t: permissive while it installs.
+    live_env("bootc", &args, &[("BOOTC_SETENFORCE0_FALLBACK", "1")])
+}
+
+/// composefs: kernels and entries go to the ESP on the root's disk, for systemd-boot, which the platform's loader
+/// may stand in for. ostree: entries in the root's /boot.
+fn backend_args(backend: Backend) -> &'static [&'static str] {
+    match backend {
+        Backend::Composefs => &["--composefs-backend", "--bootloader=systemd", "--generic-image"],
+        Backend::Ostree => &["--bootloader=none"],
+    }
+}
+
+/// The registry image an ostree origin's container-image-reference pulls: ostree-rs-ext's
+/// `<signature policy>:<transport>:<image>`, without the first two.
+pub fn image_ref(origin: &str) -> Option<String> {
+    // composefs's origin writes `key = value`.
+    let r = origin.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == "container-image-reference").then_some(v.trim())
+    })?;
+    let (policy, rest) = r.split_once(':')?;
+    let image = match policy {
+        "ostree-unverified-registry" => Some(rest),
+        "ostree-remote-registry" => rest.split_once(':').map(|(_, i)| i),
+        "ostree-unverified-image" | "ostree-image-signed" => from_registry(rest),
+        "ostree-remote-image" => rest.split_once(':').and_then(|(_, i)| from_registry(i)),
+        _ => from_registry(r),
+    };
+    image.filter(|i| !i.is_empty()).map(String::from)
+}
+
+/// The image of a registry transport's reference; none for the other transports (oci:, containers-storage:).
+fn from_registry(r: &str) -> Option<&str> {
+    r.strip_prefix("registry:").or_else(|| r.strip_prefix("docker://"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_refs() {
+        let o = |v: &str| image_ref(&format!("[origin]\ncontainer-image-reference={v}\n"));
+        assert_eq!(o("ostree-unverified-registry:ghcr.io/a/b:latest").as_deref(), Some("ghcr.io/a/b:latest"));
+        assert_eq!(o("ostree-unverified-image:docker://ghcr.io/a/b").as_deref(), Some("ghcr.io/a/b"));
+        assert_eq!(o("ostree-unverified-image:registry:ghcr.io/a/b").as_deref(), Some("ghcr.io/a/b"));
+        assert_eq!(o("ostree-image-signed:docker://quay.io/x:1").as_deref(), Some("quay.io/x:1"));
+        assert_eq!(o("ostree-remote-registry:fedora:quay.io/x").as_deref(), Some("quay.io/x"));
+        assert_eq!(o("ostree-remote-image:fedora:registry:quay.io/x").as_deref(), Some("quay.io/x"));
+        assert_eq!(o("ostree-unverified-image:oci:/tmp/x"), None);
+        assert_eq!(o("ostree-unverified-registry:"), None);
+        assert_eq!(image_ref("[origin]\nrefspec=fedora:fedora/x\n"), None);
+        let spaced = "[origin]\ncontainer-image-reference = ostree-unverified-image:docker://ghcr.io/a/b\n";
+        assert_eq!(image_ref(spaced).as_deref(), Some("ghcr.io/a/b"));
+    }
+
+    #[test]
+    fn names() {
+        assert_eq!(Filesystem::named("btrfs").map(|f| f.name), Ok("btrfs"));
+        assert_eq!(Filesystem::named("zfs").err().as_deref(), Some("filesystem zfs: ext4, btrfs or xfs"));
+        assert_eq!("composefs".parse(), Ok(Backend::Composefs));
+        assert_eq!("x".parse::<Backend>().err().as_deref(), Some("backend x: ostree or composefs"));
+    }
+}

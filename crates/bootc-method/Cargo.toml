@@ -1,5 +1,5 @@
 [package]
-name = "ps5-bootc-method"
+name = "bootc-method"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,5 +8,3 @@ publish.workspace = true
 
 [dependencies]
 libc.workspace = true
-ps5-install.workspace = true
-ps5-platform.workspace = true

@@ -1,28 +1,35 @@
-//! The images' bootc install method, at /usr/libexec/ps5-install/method in the runtime (runtime/): ps5-install
-//! runs it chrooted there for roots the disk image does not make, and for `ps5-install method convert`.
+//! The images' bootc install method, at /usr/libexec/ps5-install/method in the runtime (runtime/): an installer
+//! (psboot-ps5's ps5-install) runs it chrooted there, by the method contract in psboot-ps5's README, for roots the
+//! disk image does not make and for `convert`. It is told the devices; what is the platform's, it asks the platform.
 mod bootc;
 mod convert;
+mod sys;
 
-use bootc::Install;
-use ps5_install::Res;
-use ps5_platform::filesystem::Filesystem;
+use bootc::{Filesystem, Install};
+use convert::Drive;
 use std::process::exit;
+use sys::Res;
+
+/// The method contract this method speaks, which the installer names in METHOD_CONTRACT.
+const CONTRACT: &str = "1";
 
 const USAGE: &str = "\
-The images' bootc install method, which ps5-install runs in its runtime.
+The images' bootc install method, which an installer runs in its runtime (method contract 1).
 
-Usage (ps5-install method ...):
-  convert --target m2|usb [--filesystem FS] [--backend BACKEND] [IMAGE]
+Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which names the drive's devices):
+  convert DRIVE [--filesystem FS] [--backend BACKEND] [IMAGE]
                         convert a root in place (the M.2 SSD's from the USB drive's Linux, or the other way):
                         ext4 to btrfs; btrfs back to the ext4 in ext2_saved, losing what was written since;
                         or to another backend, installing IMAGE (default: the one the root follows) beside
                         the old install, with its /var and /etc changes
-  convert --target m2|usb --rollback   go back to the old install (the file system stays)
-  convert --target m2|usb --finish     delete the old install and ext4's copy
+  convert DRIVE --rollback   go back to the old install (the file system stays)
+  convert DRIVE --finish     delete the old install and ext4's copy
   -y, --yes             do not ask
+  DRIVE: --root DEV --esp DEV --label LABEL [--format-esp] [--shrink-for-esp SECTORS]
 
-Run by ps5-install:
-  install --image IMAGE --part PART [--esp ESP] --filesystem FS --backend BACKEND --label LABEL [-- BOOTC ARGS]";
+Run by the installer:
+  install --image IMAGE --part PART [--esp ESP] --filesystem FS --backend BACKEND --label LABEL [-- BOOTC ARGS]
+  contract              the method contract it speaks";
 
 /// sysexits.h's EX_USAGE.
 const EXIT_USAGE: i32 = 64;
@@ -41,10 +48,9 @@ struct Args {
     rest: Vec<String>,
 }
 
-const SWITCHES: [&str; 5] = ["-y", "--yes", "--rollback", "--finish", "-h"];
-/// All that psboot-ps5's ps5-install passes to install.
+const SWITCHES: [&str; 6] = ["-y", "--yes", "--rollback", "--finish", "--format-esp", "-h"];
 const INSTALL_OPTS: [&str; 6] = ["image", "part", "esp", "filesystem", "backend", "label"];
-const CONVERT_OPTS: [&str; 3] = ["target", "filesystem", "backend"];
+const CONVERT_OPTS: [&str; 6] = ["root", "esp", "label", "shrink-for-esp", "filesystem", "backend"];
 
 impl Args {
     fn parse(argv: impl IntoIterator<Item = String>) -> Res<Args> {
@@ -105,34 +111,58 @@ fn main() {
         }
     };
     let r = match a.words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["contract"] => {
+            println!("{CONTRACT}");
+            exit(0)
+        }
         ["install"] => {
             only(&INSTALL_OPTS);
-            install(&a)
+            contract().and_then(|_| install(&a))
         }
         ["convert", ref image @ ..] if image.len() < 2 => {
             only(&CONVERT_OPTS);
-            convert(&a, image.first().copied(), yes)
+            contract().and_then(|_| convert(&a, image.first().copied(), yes))
         }
         [] => usage_error("no command"),
         _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
     };
     if let Err(e) = r {
-        ps5_install::log(&e);
+        sys::log(&e);
         exit(1);
     }
 }
 
+/// The installer's method contract is this method's.
+fn contract() -> Res {
+    match std::env::var("METHOD_CONTRACT") {
+        Ok(c) if c == CONTRACT => Ok(()),
+        c => Err(format!(
+            "the installer speaks method contract {}, this method {CONTRACT}: the runtime and the installer do not match",
+            c.ok().filter(|c| !c.is_empty()).as_deref().unwrap_or("none")
+        )),
+    }
+}
+
 fn convert(a: &Args, image: Option<&str>, yes: bool) -> Res {
-    let target = a.need("target")?.parse()?;
+    let shrink_for_esp =
+        a.opt("shrink-for-esp").map(|s| s.parse().map_err(|_| format!("--shrink-for-esp {s}: sectors")));
+    let d = Drive {
+        root: a.need("root")?.into(),
+        esp: a.need("esp")?.into(),
+        label: a.need("label")?.into(),
+        format_esp: a.has("--format-esp"),
+        shrink_for_esp: shrink_for_esp.transpose()?,
+        again: std::env::var("METHOD_COMMAND").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| "convert".into()),
+    };
     if a.has("--rollback") {
-        return convert::rollback(target, yes);
+        return convert::rollback(&d, yes);
     }
     if a.has("--finish") {
-        return convert::finish(target, yes);
+        return convert::finish(&d, yes);
     }
     let fs = a.opt("filesystem").map(Filesystem::named).transpose()?;
     let backend = a.opt("backend").map(str::parse).transpose()?;
-    convert::start(&convert::Want { target, fs, backend, image: image.map(String::from) }, yes)
+    convert::start(&d, &convert::Want { fs, backend, image: image.map(String::from) }, yes)
 }
 
 fn install(a: &Args) -> Res {
@@ -157,11 +187,13 @@ mod tests {
         let a = p(&["install", "--image=i", "--part", "/dev/x", "--", "--karg", "a"]).unwrap();
         assert_eq!((a.opt("image"), a.opt("part")), (Some("i"), Some("/dev/x")));
         assert_eq!((a.words, a.rest), (vec!["install".to_string()], vec!["--karg".to_string(), "a".into()]));
-        let a = p(&["convert", "-y", "--target", "m2", "--finish"]).unwrap();
-        assert!(a.has("-y") && a.has("--finish") && a.opt("target") == Some("m2") && a.words == ["convert"]);
+        let a = p(&["convert", "-y", "--root", "/dev/r", "--esp=/dev/e", "--format-esp", "--finish"]).unwrap();
+        assert!(a.has("-y") && a.has("--finish") && a.has("--format-esp") && a.opt("esp") == Some("/dev/e"));
+        assert_eq!((a.opt("root"), a.unknown(&CONVERT_OPTS)), (Some("/dev/r"), None));
+        assert_eq!(a.words, ["convert"]);
         assert_eq!(p(&["install", "--part"]).err().as_deref(), Some("--part needs a value"));
         assert_eq!(p(&["-x"]).err().as_deref(), Some("unknown option -x"));
-        let a = p(&["convert", "--target", "m2", "--filesytem", "btrfs"]).unwrap();
+        let a = p(&["convert", "--root", "r", "--filesytem", "btrfs"]).unwrap();
         assert_eq!(a.unknown(&CONVERT_OPTS), Some("filesytem"));
         let install = ["install", "--image=i", "--part", "p", "--esp", "e", "--filesystem", "f", "--backend", "b"];
         let a = p(&[&install[..], &["--label", "l", "--", "--karg", "a"]].concat()).unwrap();
