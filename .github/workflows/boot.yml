@@ -280,8 +280,7 @@ jobs:
           rm -rf "$W/skopeo"
           # Only lo, down: nothing reaches a registry.
           offline() { unshare --net "$@" </dev/null; }
-          # shellcheck disable=SC2016 # the namespace's shell expands it
-          offline sh -c '[ "$(ls /sys/class/net)" = lo ]'
+          [ "$(offline ip -o link | wc -l)" = 1 ]
           if offline skopeo inspect --raw "docker://$IMAGE" >/dev/null 2>&1; then exit 1; fi
           # What the installed root follows: the registry's image, not the store.
           follows() {
