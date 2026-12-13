@@ -8,7 +8,7 @@ PLATFORM_FAMILIES=(rpm deb)
 
 # CentOS Hyperscale SIG's Asahi packages for EL (CentOS Stream, AlmaLinux), for the build only.
 el_asahi_repo() {
-    rpm -q epel-release >/dev/null 2>&1 || dnf -y install epel-release
+    rpm -q epel-release >/dev/null 2>&1 || install_epel
     cat > /etc/yum.repos.d/hyperscale-asahi.repo <<EOF
 [hyperscale-asahi]
 name=CentOS Hyperscale Asahi

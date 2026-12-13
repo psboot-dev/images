@@ -37,7 +37,7 @@ ensure_first_user_setup() {
     # EL10's initial-setup is in EPEL.
     if ! rpm -q initial-setup >/dev/null 2>&1 && ! rpm -q epel-release >/dev/null 2>&1 &&
         ! dnf -q repoquery --available initial-setup | grep -q .; then
-        dnf -y install epel-release
+        install_epel
     fi
     # initial-setup's GUI needs the default.target link in /etc.
     if [ "$(systemctl get-default)" = graphical.target ] &&
@@ -52,6 +52,12 @@ ensure_first_user_setup() {
     fi
     # In /etc, so it can disable itself.
     systemctl enable initial-setup.service
+}
+
+# epel-release recommends selinux-policy-extra, whose -targeted-extra puts modules in /var/lib/selinux. A bootc
+# base keeps its store in /etc/selinux (rpm-ostree's store-root), so they never reach the policy: a dead copy.
+install_epel() {
+    dnf -y install --exclude='selinux-policy-*extra' epel-release
 }
 
 install_initial_setup_text_fallback() {
