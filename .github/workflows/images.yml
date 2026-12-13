@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       kernel_tag:
-        description: an experiment - build on <platform>-kernel(-ogc):<tag> and push only <platform>-<name>:<tag> (:<base's tag>-<tag> but for latest), no disk image
+        description: an experiment - build on <platform>-kernel(-ogc):<tag> and push only <platform>-<name>:<tag> (:<base's tag>-<tag> but for latest)
         required: false
       only:
         description: these images only (comma-separated names or <platform>-<name>s, each with an optional :<base's tag>, or all)
@@ -49,7 +49,6 @@ jobs:
       pull-requests: read
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
-      disks: ${{ steps.m.outputs.disks }}
       parallel: ${{ steps.m.outputs.parallel }}
       runtime: ${{ steps.m.outputs.runtime }}
     steps:
@@ -159,8 +158,6 @@ jobs:
           [ "$(jq length <<<"$variants")" -gt 0 ] || { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$reached" = 0 ]; } ||
             { echo "::error::no image${ONLY:+ named $ONLY}"; exit 1; }
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
-          # Disk images: the PS5's layout only.
-          echo "disks=$(jq -c '[.[] | select(.platform == "ps5")]' <<<"$variants")" >> "$GITHUB_OUTPUT"
           # The ps5 images' installer runtime (build/ps5/fetch.sh), one for the run: by digest once boot, which runs
           # beside this, has built these sources; until then :latest, and the next run takes the digest.
           # shellcheck disable=SC2046 # one path per word
@@ -391,65 +388,6 @@ jobs:
           [ -n "$DIGEST" ] || exit 0
           for a in "${found[@]}"; do
             sudo skopeo copy --retry-times 3 --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:$a"
-          done
-
-  # Disk images from what image pushed; a newer run's disk job cancels this one.
-  disk:
-    needs: [variants, image]
-    # One variant's failed build does not hold back the others' disks.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.kernel_tag && !inputs.psboot_ps5 && needs.variants.outputs.disks != '[]' }}
-    name: ps5-${{ matrix.name }}:${{ matrix.tag }} disk
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      packages: write
-    concurrency:
-      group: disk-${{ matrix.name }}-${{ matrix.tag }}
-      cancel-in-progress: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.variants.outputs.disks) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Disk image
-        env:
-          IMAGE: ghcr.io/${{ github.repository_owner }}/ps5-${{ matrix.name }}
-          NAME: ps5-${{ matrix.name }}
-          TAG: ${{ matrix.tag }}
-          LATEST: ${{ matrix.latest }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          IMAGE="${IMAGE,,}"
-          if [ "$TAG" = latest ]; then file="$NAME.img"; else file="$NAME-$TAG.img"; fi
-          tags=("$TAG")
-          [ "$LATEST" = true ] && tags+=(latest)
-          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          sudo podman pull -q "$IMAGE:$TAG"
-          # bootc upgrade on the PS5 follows the tag the disk was made from.
-          sudo bash disk/make-disk.sh "$IMAGE:$TAG" "/mnt/$file"
-          sudo zstd -T0 -10 --rm -q "/mnt/$file"
-          ls -lh "/mnt/$file.zst"
-          for t in "${tags[@]}"; do
-            sudo podman artifact add "$IMAGE-disk:$t" "/mnt/$file.zst"
-            sudo podman artifact push "$IMAGE-disk:$t"
-          done
-
-      # Untagged versions, oldest first, but the newest two: the image list names disk images by digest, and the one
-      # it still names stays until it is published again.
-      - name: Prune old disk images
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE: ps5-${{ matrix.name }}-disk
-        run: |
-          versions="users/$GITHUB_REPOSITORY_OWNER/packages/container/$PACKAGE/versions"
-          untagged="$(gh api --paginate "$versions?per_page=100" \
-            --jq '.[] | select((.metadata.container.tags // []) == []) | "\(.created_at) \(.id)"')"
-          ids="$(sort -k1,1 -k2,2n <<<"$untagged" | head -n -2 | head -n 100 | cut -d' ' -f2)"
-          echo "$PACKAGE: $(wc -w <<<"$ids") of $(grep -c . <<<"$untagged" || :) untagged versions go"
-          for id in $ids; do
-            gh api -X DELETE "$versions/$id" --silent
           done
 
   images-ok:
