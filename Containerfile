@@ -17,4 +17,6 @@ RUN --mount=type=bind,from=ctx,src=/,dst=/ctx \
     /ctx/build.sh
 # LINT=0: local builds under rosetta only. /boot/efi is on purpose (build.sh).
 ARG LINT=1
-RUN [ "$LINT" = 0 ] || bootc container lint --skip nonempty-boot
+# The base's /run and /tmp go in the lint's layer: build.sh had a tmpfs on both.
+RUN --mount=type=bind,from=ctx,src=/,dst=/ctx \
+    /ctx/empty-run-tmp.sh && { [ "$LINT" = 0 ] || bootc container lint --skip nonempty-boot; }

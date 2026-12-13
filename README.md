@@ -30,7 +30,8 @@ reads). The images carry no policy that checks it.
 ## How an image is made
 
 [`Containerfile`](Containerfile) runs [`build/build.sh`](build/build.sh) on the base with the kernel
-image mounted (`BASE_IMAGE`, `KERNEL_IMAGE`, `PLATFORM`), then `bootc container lint`. `build.sh`
+image mounted (`BASE_IMAGE`, `KERNEL_IMAGE`, `PLATFORM`), then empties what the base left in `/run` and
+`/tmp` ([`build/empty-run-tmp.sh`](build/empty-run-tmp.sh)) and runs `bootc container lint`. `build.sh`
 changes as little as it can:
 
 - [`build/family.sh`](build/family.sh) names the base's package family (`rpm`, `pacman`, `deb`, `alt`);
