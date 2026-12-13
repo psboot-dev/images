@@ -104,7 +104,7 @@ psboot-ps5's payload reads the `ps5` entry and installs a disk image by its dige
   image, checks the kernel pin and the first-user prompt, pushes and signs; then the `ps5` disk images.
   A pull request builds only the images its files reach: `build/<platform>/` that platform's,
   `build/family-<family>.sh` that family's, a new or changed `images.json` entry that entry, anything
-  else shared (`Containerfile`, `build/build.sh`, this workflow) all of them; `Cargo.lock` the `ps5` ones.
+  else shared (`Containerfile`, `build/build.sh`, this workflow) all of them.
   By hand, `only` builds some (names or `<platform>-<name>`s, each with an optional `:<base's tag>`),
   `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
   `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), with no disk image, and `ps5boot` builds the
@@ -114,16 +114,17 @@ psboot-ps5's payload reads the `ps5` entry and installs a disk image by its dige
 - [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
-  `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/ps5-bootc-method`](crates/ps5-bootc-method),
-  and installs through it with psboot-ps5's `ps5-install` at the pinned commit
+  `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
+  and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5-test` at the pinned commit
   ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
-  package family, [`tests/disk-test.sh`](tests/disk-test.sh), `cargo test`, and that `Cargo.lock` pins
-  the psboot its psboot-ps5 pins.
+  package family, [`tests/disk-test.sh`](tests/disk-test.sh), `cargo test`, and that `build/ps5/psboot-ps5.rev`
+  pins a commit with `ps5boot` and `psboot-ps5-test` on ghcr.io.
 - [`bump`](.github/workflows/bump.yml): daily, by hand. The `psboot-ps5-bump` pull request moves
-  `Cargo.lock` to psboot-ps5's newest main commit that has `ps5boot` on ghcr.io, and to its psboot; the
-  `psboot-asahi-bump` pull request moves [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)
-  to psboot-asahi's newest `asahiboot` when its m1n1 or U-Boot changed. Both start tests on their branch.
+  `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `ps5boot` on ghcr.io, and starts
+  tests and boot on its branch; the `psboot-asahi-bump` pull request moves
+  [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev) to psboot-asahi's newest `asahiboot` when its
+  m1n1 or U-Boot changed, and starts tests on its branch.
 - [`ublue`](.github/workflows/ublue.yml): on pull requests touching [`ublue/`](ublue), by hand. Builds
   ublue-os/main at `ublue/main.rev` for arm64 with `ublue/*.patch`; pushes nothing.
 - [`changes`](.github/workflows/changes.yml): called by the others; on a pull request, skips their jobs
@@ -159,9 +160,10 @@ The layer ([`build/ps5/`](build/ps5)) adds:
 
 - the kernel arguments of every deployment, in
   [`10-ps5.toml`](build/ps5/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml);
-- psboot-ps5's files, `rootfs.tar` of `ghcr.io/<owner>/ps5boot` at the commit [`Cargo.lock`](Cargo.lock)
-  pins, unpacked at `/` and owned by no package ([`build/ps5/fetch.sh`](build/ps5/fetch.sh)): its boot
-  files in `/usr/lib/ps5boot/`, `ps5boot`, `ps5-install` and `psbootctl`; psboot's
+- psboot-ps5's files, `rootfs.tar` of `ghcr.io/<owner>/ps5boot` at the commit
+  [`build/ps5/psboot-ps5.rev`](build/ps5/psboot-ps5.rev) pins (the one place this repository pins psboot-ps5),
+  unpacked at `/` and owned by no package ([`build/ps5/fetch.sh`](build/ps5/fetch.sh)): its boot files in
+  `/usr/lib/ps5boot/`, `ps5boot`, `ps5-install` and `psbootctl`; psboot's
   `psboot-update.service`, which puts a newer psboot on the boot partition at every boot, and
   `psboot-health.service` (the checks in `/usr/lib/psboot/health.d` and `/etc/psboot/health.d`) and
   `psboot-bless.service`, which count a boot as good at `boot-complete.target`; warm reboots by kexec into
@@ -193,8 +195,9 @@ follows the tag it was made from. There is no user yet: the first-user setup abo
 
 Other roots (btrfs, xfs, bootc's composefs backend, converting one in place) come from
 `ghcr.io/<owner>/ps5-install-runtime`: [`runtime/`](runtime) with this repository's method
-([`crates/ps5-bootc-method`](crates/ps5-bootc-method)), which psboot-ps5's `ps5-install` runs. An image
-names its runtime in `/usr/lib/ps5-install/runtime`. Installing, the M.2 SSD and the payload are in
+([`crates/bootc-method`](crates/bootc-method)), which psboot-ps5's `ps5-install` runs by the method contract in
+psboot-ps5's README; the method knows bootc, `ps5-install` the PS5's drives. An image names its runtime in
+`/usr/lib/ps5-install/runtime`. Installing, the M.2 SSD and the payload are in
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5).
 
 The images are the same for every model. Stage-1 passes the PS5 Pro's GPU firmware on to the OS.
