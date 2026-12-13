@@ -38,13 +38,16 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/ps5-install-runtime"
+          # A manifest's digest as the registry serves it, which a copy with --preserve-digests keeps (an OCI image
+          # layout's index.json names it).
+          digest() { echo "sha256:$(sha256sum < "$1" | cut -d' ' -f1)"; }
           # The runtime by its manifest's digest: the build of these sources (as images.yml takes it), else the newest.
           # shellcheck disable=SC2046 # one path per word
           src="src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
           runtime=
           for t in "$src" latest; do
             if skopeo inspect --raw "docker://$image:$t" > runtime.json 2>/dev/null; then
-              runtime="$image@sha256:$(sha256sum < runtime.json | cut -d' ' -f1)"
+              runtime="$image@$(digest runtime.json)"
               break
             fi
           done
@@ -52,43 +55,54 @@ jobs:
           # An images entry's tag is its base's (bazzite:stable -> ps5-bazzite:stable).
           up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
           # A per_release entry's releases: the tags its image has that name one, latest and all-digit ones but a date
-          # (YYYYMMDD), as releases["<platform>"]["<name>"]; an image not pushed yet has none.
-          releases='{}'
+          # (YYYYMMDD), as releases["<platform>"]["<name>"]; an image not pushed yet has none. Each image's digest, as
+          # digests["<image>:<tag>"].
+          releases='{}' digests='{}'
+          add_digest() { digests="$(jq -c --arg i "$1" --arg d "$(digest image.json)" '.[$i] = $d' <<< "$digests")"; }
           while read -r platform name; do
-            tags="$(skopeo list-tags "docker://ghcr.io/$owner/$platform-$name" 2>/dev/null < /dev/null |
+            repo="ghcr.io/$owner/$platform-$name"
+            tags="$(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null |
               jq -c '[.Tags[]? | select(test("^(latest|[0-9]+)$") and (test("^[0-9]{8}$") | not))]')"
             [ "${tags:-[]}" != '[]' ] || continue
             releases="$(jq -c --arg p "$platform" --arg n "$name" --argjson t "$tags" '.[$p][$n] = $t' <<< "$releases")"
+            for t in $(jq -r '.[]' <<< "$tags"); do
+              skopeo inspect --raw "docker://$repo:$t" < /dev/null > image.json 2>/dev/null && add_digest "$repo:$t"
+            done
           done < <(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name)"' .github/images.json)
-          # An images entry's aliases: its image's tags that match them and are now the manifest :<tag> is (as
-          # aliases["<platform>"]["<name>:<tag>"], version-sorted); an image not pushed yet has none.
+          # An images entry's digest, and its aliases: its image's tags that match them and are now the manifest :<tag>
+          # is (as aliases["<platform>"]["<name>:<tag>"], version-sorted); an image not pushed yet has neither.
           aliases='{}'
           while read -r platform name tag re; do
             repo="ghcr.io/$owner/$platform-$name"
             skopeo inspect --raw "docker://$repo:$tag" < /dev/null > image.json 2>/dev/null || continue
+            add_digest "$repo:$tag"
+            [ -n "$re" ] || continue
             live="$(for t in $(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null | jq -r '.Tags[]?' |
                 grep -xE "$re" | grep -vxE '(.*-)?[0-9]{8}' | grep -vxF "$tag"); do
               skopeo inspect --raw "docker://$repo:$t" < /dev/null 2>/dev/null | cmp -s - image.json && echo "$t"
             done | sort -V)"
             [ -z "$live" ] || aliases="$(jq -c --arg p "$platform" --arg k "$name:$tag" --arg l "$live" \
               '.[$p][$k] = ($l | split("\n"))' <<< "$aliases")"
-          done < <(jq -r "$up"'to_entries[] | .key as $p | .value.images[]? | select(.aliases) |
-            "\($p) \(.name) \(up) \(.aliases)"' .github/images.json)
+          done < <(jq -r "$up"'to_entries[] | .key as $p | .value.images[]? |
+            "\($p) \(.name) \(up) \(.aliases // "")"' .github/images.json)
           mkdir site
           cp .github/images.json site/images.json
           sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
-          # Version 3: images by ref and tag, per_release with its image's release tags. Every list here is a bootc one.
-          jq --arg owner "$owner" --arg runtime "$runtime" --argjson releases "$releases" --argjson aliases "$aliases" "$up"'
+          # Version 3: images by ref, tag and digest, per_release with its image's release tags. Every list here is a
+          # bootc one.
+          jq --arg owner "$owner" --arg runtime "$runtime" --argjson releases "$releases" --argjson aliases "$aliases" \
+            --argjson digests "$digests" "$up"'
             def newest: sort_by([. != "latest", -((tonumber?) // 0)]);
+            def digest($i): $digests[$i] | if . then {digest: .} else {} end;
             {version: 3, platforms: with_entries(.key as $k | "ghcr.io/\($owner)/\($k)-" as $pre
               | .value |= ({method: "bootc"}
                 + (if $k == "ps5" and $runtime != "" then {runtime: $runtime} else {} end)
                 + (if .images then {images: [.images[] | up as $t | "\(.name):\($t)" as $nt
-                    | del(.aliases) + {image: "\($pre)\(.name):\($t)", tag: $t}
+                    | del(.aliases) + {image: "\($pre)\($nt)", tag: $t} + digest("\($pre)\($nt)")
                     + ($aliases[$k][$nt] | if . then {aliases: .} else {} end)]} else {} end)
                 + (if .per_release then {per_release: [.per_release[] | .name as $n | "\($pre)\($n)" as $r
                     | . + {image: "\($r):latest"}
-                    + ($releases[$k][$n] // [] | newest | map({tag: ., image: "\($r):\(.)"})
+                    + ($releases[$k][$n] // [] | newest | map("\($r):\(.)" as $i | {tag: ., image: $i} + digest($i))
                        | if length > 0 then {releases: .} else {} end)]} else {} end)))}' \
             .github/images.json > site/catalog.json
           cat site/catalog.json
