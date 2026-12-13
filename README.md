@@ -102,6 +102,9 @@ psboot-ps5's payload reads the `ps5` entry and installs a disk image by its dige
 - [`images`](.github/workflows/images.yml): after each successful kernel run on main (so daily, even
   when the kernel did not change), on pull requests (build and check, no push), by hand. Builds every
   image, checks the kernel pin and the first-user prompt, pushes and signs; then the `ps5` disk images.
+  A pull request builds only the images its files reach: `build/<platform>/` that platform's,
+  `build/family-<family>.sh` that family's, a new or changed `images.json` entry that entry, anything
+  else shared (`Containerfile`, `build/build.sh`, this workflow) all of them.
   By hand, `only` builds some (names or `<platform>-<name>`s, each with an optional `:<base's tag>`),
   and `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
   `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), with no disk image.
