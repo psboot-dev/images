@@ -19,14 +19,14 @@ includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery updat
 EOF
 }
 
-# psboot_asahi_boot <dir>: psboot-asahi's update-m1n1/ files at psboot-asahi.rev's commit there (ghcr.io/<owner>/asahiboot,
-# each checked against its digest), and update-m1n1 set to take them.
+# psboot_asahi_boot <dir>: psboot-asahi's update-m1n1/ files at psboot-asahi.rev's commit there
+# (ghcr.io/<owner>/psboot-asahi, each checked against its digest), and update-m1n1 set to take them.
 psboot_asahi_boot() {
     local url rev owner repo token manifest f digest conf
     read -r url rev < /ctx/asahi/psboot-asahi.rev
     owner="${url#https://github.com/}"
     owner="${owner%%/*}"
-    repo="${owner,,}/asahiboot"
+    repo="${owner,,}/psboot-asahi"
     token="$(curl -fsSL "https://ghcr.io/token?scope=repository:$repo:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
     manifest="$(curl -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
         "https://ghcr.io/v2/$repo/manifests/${rev::12}")"
