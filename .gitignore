@@ -2,3 +2,4 @@
 *.img
 *.img.xz
 target/
+/build/ps5/fetched/
