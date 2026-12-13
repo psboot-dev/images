@@ -111,23 +111,23 @@ psboot-ps5's payload reads the `ps5` list and installs a disk image by its diges
   else shared (`Containerfile`, `build/build.sh`, this workflow) all of them.
   By hand, `only` builds some (names or `<platform>-<name>`s, each with an optional `:<base's tag>`),
   `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
-  `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), with no disk image, and `ps5boot` builds the
-  `ps5` images with another ps5boot's `rootfs.tar`, pushed only with `kernel_tag`.
+  `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), with no disk image, and `psboot_ps5` builds the
+  `ps5` images with another `psboot-ps5`'s `rootfs.tar`, pushed only with `kernel_tag`.
 - [`disk`](.github/workflows/disk.yml): by hand. One `ps5` disk image (`variant`, optional `size_mb`)
   as a workflow artifact, kept 7 days.
 - [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
   `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
-  and installs through it with the `ps5-install` of `ghcr.io/<owner>/ps5boot:test-<commit>` at the pinned commit
+  and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
   ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
   package family, [`tests/disk-test.sh`](tests/disk-test.sh), `cargo test`, and that `build/ps5/psboot-ps5.rev`
-  pins a commit with `ps5boot` and its `test-<commit>` on ghcr.io.
+  pins a commit with `psboot-ps5` and its `test-<commit>` on ghcr.io.
 - [`bump`](.github/workflows/bump.yml): daily, by hand. The `psboot-ps5-bump` pull request moves
-  `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `ps5boot` on ghcr.io, and starts
+  `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `psboot-ps5` on ghcr.io, and starts
   tests and boot on its branch; the `psboot-asahi-bump` pull request moves
-  [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev) to psboot-asahi's newest `asahiboot` when its
+  [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev) to psboot-asahi's newest `psboot-asahi` when its
   m1n1 or U-Boot changed, and starts tests on its branch.
 - [`ublue`](.github/workflows/ublue.yml): on pull requests touching [`ublue/`](ublue), by hand. Builds
   ublue-os/main at `ublue/main.rev` for arm64 with `ublue/*.patch`; pushes nothing.
@@ -140,7 +140,7 @@ On x86_64 Linux with root podman:
 
 ```sh
 sudo bash kernel/build.sh                 # OGC_TAG=<tag> for Bazzite's, PSBOOT_PS5=<dir> for a local psboot-ps5
-sudo bash build/ps5/fetch.sh              # PS5BOOT=<ref> for another ps5boot
+sudo bash build/ps5/fetch.sh              # PSBOOT_PS5_REF=<ref> for another psboot-ps5
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
 sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img
@@ -164,10 +164,10 @@ The layer ([`build/ps5/`](build/ps5)) adds:
 
 - the kernel arguments of every deployment, in
   [`10-ps5.toml`](build/ps5/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml);
-- psboot-ps5's files, `rootfs.tar` of `ghcr.io/<owner>/ps5boot` at the commit
+- psboot-ps5's files, `rootfs.tar` of `ghcr.io/<owner>/psboot-ps5` at the commit
   [`build/ps5/psboot-ps5.rev`](build/ps5/psboot-ps5.rev) pins (the one place this repository pins psboot-ps5),
   unpacked at `/` and owned by no package ([`build/ps5/fetch.sh`](build/ps5/fetch.sh)): its boot files in
-  `/usr/lib/ps5boot/`, `ps5boot`, `ps5-install` and `psbootctl`; psboot's
+  `/usr/lib/psboot/`, `psboot-ps5`, `ps5-install` and `psbootctl`; psboot's
   `psboot-update.service`, which puts a newer psboot on the boot partition at every boot, and
   `psboot-health.service` (the checks in `/usr/lib/psboot/health.d` and `/etc/psboot/health.d`) and
   `psboot-bless.service`, which count a boot as good at `boot-complete.target`; warm reboots by kexec into
@@ -186,7 +186,7 @@ image's newest release): an OCI artifact holding a zstd disk image, ext4 on boot
 
 ```
 p1 ext4 "ps5root"  bootc root
-p2 FAT  "boot"     psboot/uboot-shim, EFI/BOOT/BOOTX64.EFI (from the image's /usr/lib/ps5boot)
+p2 FAT  "boot"     psboot/uboot-shim, EFI/BOOT/BOOTX64.EFI (from the image's /usr/lib/psboot)
 ```
 
 ```sh
@@ -262,7 +262,7 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 |---|---|
 | `ps5-kernel*` images, `kernel-ps5*` RPMs | GPL-2.0-only |
 | `ps5-platform` RPM (ps5-linux-image's helpers) | none stated upstream |
-| psboot-ps5's `rootfs.tar` (psboot, `ps5boot`, `ps5-install`, `psbootctl`, their units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
+| psboot-ps5's `rootfs.tar` (psboot, `psboot-ps5`, `ps5-install`, `psbootctl`, their units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
 | `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s |
 | `asahi-kernel` image, `kernel-asahi*` RPMs | GPL-2.0-only (`asahi-platform`, the kernel pin: Apache-2.0) |
 | `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s, and psboot-asahi's m1n1 (MIT) and U-Boot (GPL-2.0) |
