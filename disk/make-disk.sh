@@ -74,8 +74,8 @@ IMG_MNT="$("$PODMAN" image mount "$IMAGE")"
 mount "${LOOP}p2" "$MNT/boot-fat"
 # The image's psboot (psboot-ps5's), where the loader looks: U-Boot's shim and the UKI it starts.
 mkdir -p "$MNT/boot-fat/psboot" "$MNT/boot-fat/EFI/BOOT"
-cp "$IMG_MNT/usr/lib/ps5boot/uboot-shim" "$MNT/boot-fat/psboot/uboot-shim"
-cp "$IMG_MNT/usr/lib/ps5boot/psboot.efi" "$MNT/boot-fat/EFI/BOOT/BOOTX64.EFI"
+cp "$IMG_MNT/usr/lib/psboot/uboot-shim" "$MNT/boot-fat/psboot/uboot-shim"
+cp "$IMG_MNT/usr/lib/psboot/psboot.efi" "$MNT/boot-fat/EFI/BOOT/BOOTX64.EFI"
 ls -la "$MNT/boot-fat"
 umount "$MNT/boot-fat"
 

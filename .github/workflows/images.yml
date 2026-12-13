@@ -16,8 +16,8 @@ on:
       only:
         description: these images only (comma-separated names or <platform>-<name>s, each with an optional :<base's tag>, or all)
         required: false
-      ps5boot:
-        description: an experiment - the ps5 images take rootfs.tar from this ref (ghcr.io/<owner>/ps5boot:<tag>), not build/ps5/psboot-ps5.rev's; pushed only with kernel_tag
+      psboot_ps5:
+        description: an experiment - the ps5 images take rootfs.tar from this ref (ghcr.io/<owner>/psboot-ps5:<tag>), not build/ps5/psboot-ps5.rev's; pushed only with kernel_tag
         required: false
 
 # A new push to a pull request cancels its older run.
@@ -207,7 +207,7 @@ jobs:
           ALIASES: ${{ matrix.aliases }}
           KERNEL: ${{ matrix.kernel }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
-          PS5BOOT: ${{ inputs.ps5boot }}
+          PSBOOT_PS5_REF: ${{ inputs.psboot_ps5 }}
           RUNTIME: ${{ needs.variants.outputs.runtime }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -249,7 +249,7 @@ jobs:
           fi
           # psboot-ps5's rootfs.tar and the installer's runtime, in build/ps5/fetched. sudo-rs drops -E: pass by name.
           if [ "$PLATFORM" = ps5 ]; then
-            sudo env PS5BOOT="$PS5BOOT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNTIME_DIGEST="$RUNTIME" \
+            sudo env PSBOOT_PS5_REF="$PSBOOT_PS5_REF" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNTIME_DIGEST="$RUNTIME" \
               bash build/ps5/fetch.sh
           fi
           sudo podman build \
@@ -329,10 +329,10 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         if: github.event_name != 'pull_request'
 
-      # An experiment's ps5boot without kernel_tag builds and checks only.
+      # An experiment's psboot_ps5 without kernel_tag builds and checks only.
       - name: Push and sign
         id: push
-        if: github.event_name != 'pull_request' && (!inputs.ps5boot || inputs.kernel_tag)
+        if: github.event_name != 'pull_request' && (!inputs.psboot_ps5 || inputs.kernel_tag)
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           TAG: ${{ matrix.tag }}
@@ -396,7 +396,7 @@ jobs:
   disk:
     needs: [variants, image]
     # One variant's failed build does not hold back the others' disks.
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.kernel_tag && !inputs.ps5boot && needs.variants.outputs.disks != '[]' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && !inputs.kernel_tag && !inputs.psboot_ps5 && needs.variants.outputs.disks != '[]' }}
     name: ps5-${{ matrix.name }}:${{ matrix.tag }} disk
     runs-on: ubuntu-26.04
     permissions:

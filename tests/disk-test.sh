@@ -17,9 +17,9 @@ cleanup() {
 trap cleanup EXIT
 
 # The image's psboot, which make-disk.sh puts on the FAT.
-mkdir -p "$WORK/image/usr/lib/ps5boot"
-echo shim > "$WORK/image/usr/lib/ps5boot/uboot-shim"
-echo psboot > "$WORK/image/usr/lib/ps5boot/psboot.efi"
+mkdir -p "$WORK/image/usr/lib/psboot"
+echo shim > "$WORK/image/usr/lib/psboot/uboot-shim"
+echo psboot > "$WORK/image/usr/lib/psboot/psboot.efi"
 cat > "$WORK/podman" <<EOF
 #!/bin/bash
 set -euo pipefail

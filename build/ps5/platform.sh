@@ -5,23 +5,22 @@
 # shellcheck disable=SC2034 # read by build.sh
 PLATFORM_FAMILIES=(rpm deb pacman alt)
 
-# ps5boot_check <tree> <ref>: fails, on one line, when psboot-ps5's rootfs.tar (unpacked in <tree>) lacks what the
-# image needs from it.
-ps5boot_check() {
+# psboot_ps5_check <tree> <ref>: fails, on one line, when psboot-ps5's rootfs.tar (unpacked in <tree>) lacks what
+# the image needs from it.
+psboot_ps5_check() {
     local f lacks=() s=usr/lib/systemd/system
-    for f in usr/lib/ps5boot/psboot.efi usr/lib/ps5boot/uboot-shim; do
+    for f in usr/lib/psboot/psboot.efi usr/lib/psboot/uboot-shim; do
         [ -s "$1/$f" ] || lacks+=("/$f")
     done
-    for f in usr/bin/psbootctl usr/bin/ps5-install usr/libexec/ps5/ps5boot; do
+    for f in usr/bin/psbootctl usr/bin/ps5-install usr/libexec/ps5/psboot-ps5; do
         [ -x "$1/$f" ] || lacks+=("/$f")
     done
     for f in psboot-bless.service psboot-health.service psboot-update.service ps5-warm-reboot.service \
-        multi-user.target.wants/psboot-bless.service boot-complete.target.requires/psboot-health.service \
-        multi-user.target.wants/psboot-update.service multi-user.target.wants/ps5-warm-reboot.service; do
+        psboot-ps5-blessed.service multi-user.target.wants/psboot-bless.service \
+        boot-complete.target.requires/psboot-health.service multi-user.target.wants/psboot-update.service \
+        multi-user.target.wants/ps5-warm-reboot.service multi-user.target.wants/psboot-ps5-blessed.service; do
         [ -f "$1/$s/$f" ] || lacks+=("/$s/$f")
     done
-    grep -qs '^ExecStart=.*/usr/lib/ps5boot/psboot\.efi' "$1/$s"/psboot-update.service.d/*.conf ||
-        lacks+=("a psboot-update.service drop-in for /usr/lib/ps5boot/psboot.efi")
     [ ${#lacks[@]} -eq 0 ] || { echo "rootfs.tar of $2 lacks ${lacks[*]}" >&2; exit 1; }
 }
 
@@ -57,10 +56,10 @@ platform_setup() {
     for c in findmnt lsblk blkid sfdisk partx resize2fs; do
         command -v "$c" >/dev/null || { echo "ps5-grow-root needs $c" >&2; exit 1; }
     done
-    { [ -s /ctx/ps5/fetched/ps5boot.ref ] && [ -s /ctx/ps5/fetched/runtime ]; } ||
+    { [ -s /ctx/ps5/fetched/psboot-ps5.ref ] && [ -s /ctx/ps5/fetched/runtime ]; } ||
         { echo "no build/ps5/fetched: run build/ps5/fetch.sh before the build" >&2; exit 1; }
-    ps5boot_check /ctx/ps5/fetched/ps5boot "$(cat /ctx/ps5/fetched/ps5boot.ref)"
-    cp -RP /ctx/ps5/fetched/ps5boot/. /
+    psboot_ps5_check /ctx/ps5/fetched/psboot-ps5 "$(cat /ctx/ps5/fetched/psboot-ps5.ref)"
+    cp -RP /ctx/ps5/fetched/psboot-ps5/. /
     cp -RP /ctx/ps5/rootfs/. /
     install -D -m 0644 /ctx/ps5/fetched/runtime /usr/lib/ps5-install/runtime
     for c in e2fsck tune2fs resize2fs mount umount; do
