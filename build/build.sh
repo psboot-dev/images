@@ -151,4 +151,5 @@ bootc --version
 clean_package_manager
 # What ldconfig's triggers left, which the base may have had too; bootc lint wants /var empty.
 rm -f /var/cache/ldconfig/aux-cache
+added_users / /tmp/base
 added_var / /tmp/base

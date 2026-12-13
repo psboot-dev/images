@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# What the build's installs add to /var, against the base's as added_record found it. bootc copies the image's /var
-# into a deployment on install only: tmpfiles.d makes what the build added there too. The base's own is left as it
-# is. Each function takes the root (/ in a build) and the record's directory. Sourced by build.sh.
+# What the build's installs add to /var, /etc/passwd and /etc/group, against the base's as added_record found them.
+# bootc copies the image's /var into a deployment on install only, and an upgraded deployment's /etc keeps its own
+# passwd and group: tmpfiles.d and sysusers.d make what the build added there too. The base's own are left as they
+# are. Each function takes the root (/ in a build) and the record's directory. Sourced by build.sh.
 
 # <root>: "<path> <type>" for everything in /var, NUL-terminated, sorted.
 var_entries() {
@@ -12,6 +13,59 @@ var_entries() {
 added_record() {
     mkdir -p "$2"
     var_entries "$1" > "$2/var"
+    cp "$1/etc/passwd" "$1/etc/group" "$2/"
+}
+
+# <root> <dir>: sysusers.d lines for the users and groups the build added that none has yet, with their ids, and
+# the members of those groups. A user whose fields a line cannot hold as they are is named instead.
+added_users() {
+    local -
+    set +x
+    local conf="$1/usr/lib/sysusers.d/psboot-users.conf" f t n
+    mkdir -p "${conf%/*}"
+    {
+        # Never empty, so that awk counts it.
+        echo '#'
+        for f in "$1"/usr/lib/sysusers.d/*.conf "$1"/etc/sysusers.d/*.conf; do
+            [ -f "$f" ] || continue
+            while read -r t n _; do
+                case "$t" in u | u! | g) echo "$t:$n" ;; esac
+            done < "$f"
+        done
+    } > "$2/sysusers"
+    awk -F: -v skipped="$2/users-skipped" '
+        FNR == 1 { f++ }
+        f == 1 { if ($1 != "g") hasuser[$2]; hasgroup[$2]; next }
+        f == 2 { olduser[$1]; next }
+        f == 3 { oldgroup[$1]; next }
+        f == 4 { if (!($1 in olduser) && !($1 in hasuser)) user[++nu] = $0; next }
+        !($1 in oldgroup) && !($1 in hasgroup) {
+            printf "g %s %s\n", $1, $3
+            n = split($4, m, ",")
+            for (i = 1; i <= n; i++) members = members sprintf("m %s %s\n", m[i], $1)
+        }
+        END {
+            for (i = 1; i <= nu; i++) {
+                split(user[i], u, ":")
+                # sysusers.d unquotes, unescapes and expands %; a home or shell is one word.
+                if (u[5] ~ /["\\%]/ || u[6] !~ /^\/[^[:space:]"\\%]*$/ || u[7] !~ /^\/[^[:space:]"\\%]*$/) {
+                    print user[i] > skipped
+                    continue
+                }
+                printf "u %s %s:%s %s %s %s\n", u[1], u[3], u[4], u[5] == "" ? "-" : "\"" u[5] "\"", u[6], u[7]
+            }
+            printf "%s", members
+        }' "$2/sysusers" "$2/passwd" "$2/group" "$1/etc/passwd" "$1/etc/group" > "$conf"
+    if [ -s "$conf" ]; then
+        echo "${conf#"$1"}, for the users and groups the build added:"
+        cat "$conf"
+    else
+        rm "$conf"
+    fi
+    if [ -s "$2/users-skipped" ]; then
+        echo "users the build added that no sysusers.d line makes:"
+        cat "$2/users-skipped"
+    fi
 }
 
 # <path>: as a tmpfiles.d field, in TMPFILES_FIELD; C-style escapes for all but plain characters.

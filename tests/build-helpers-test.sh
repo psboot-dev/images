@@ -1,6 +1,6 @@
 #!/bin/bash
 # build/'s helpers on stand-in trees, no image: empty-run-tmp.sh in a mount namespace of its own, added.sh on a
-# root that a stand-in build changes. systemd-tmpfiles, where there is one, makes what it wrote.
+# root that a stand-in build changes. systemd-tmpfiles and systemd-sysusers, where there are, make what they wrote.
 # Usage: sudo tests/build-helpers-test.sh
 set -euo pipefail
 # shellcheck source=tests/lib.sh
@@ -38,7 +38,7 @@ printf 'root:x:0:\ndaemon:x:1:\n' > "$R/etc/group"
 echo 'd /root/.ssh 0700 root root -' > "$R/usr/lib/tmpfiles.d/base.conf"
 echo base > "$R/var/lib/base/file"
 added_record "$R" "$W/base"
-out="$(added_var "$R" "$W/base")"
+out="$(added_users "$R" "$W/base"; added_var "$R" "$W/base")"
 check "nothing added: no lines, nothing said" test -z "$out"
 check "nothing added: no files" test -z "$(find "$R/usr/lib" -name 'psboot-*')"
 
@@ -56,11 +56,20 @@ echo log > "$R/var/log/fontconfig.log"
 echo cache > "$R/var/cache/fc/x.cache-9"
 echo tmp > "$R/var/tmp/t/f"
 ln -s ../lib/new "$R/var/lib/link"
+printf 'svc:x:990:990:A service:/var/lib/new:/usr/sbin/nologin\nodd:x:991:990:Say "hi":/:/bin/sh\n' >> "$R/etc/passwd"
+printf 'svc:x:990:daemon\nextra:x:992:\npkg:x:993:\n' >> "$R/etc/group"
 mkdir -p "$R/usr/lib/sysusers.d"
 echo 'u daemon 1 "daemon" /usr/sbin /usr/sbin/nologin' > "$R/usr/lib/sysusers.d/base.conf"
+echo 'g pkg -' > "$R/usr/lib/sysusers.d/pkg.conf"
 echo added > "$R/var/lib/base/added"
-out="$(added_var "$R" "$W/base")"
+out="$(added_users "$R" "$W/base"; added_var "$R" "$W/base")"
 printf '%s\n' "$out" | sed 's/^/    /'
+users="$(cat "$R/usr/lib/sysusers.d/psboot-users.conf")"
+check "users: a group each, a user with its ids, a member; none for a package's own" test "$users" = "g svc 990
+g extra 992
+u svc 990:990 \"A service\" /var/lib/new /usr/sbin/nologin
+m daemon svc"
+check "users: one a line cannot hold is named" grep -qx 'odd:x:991:990:Say "hi":/:/bin/sh' <<<"$out"
 conf="$(cat "$R/usr/lib/tmpfiles.d/psboot-var.conf")"
 check "var: a line each for the build's directories and symlinks, as they are" test "$conf" = \
 "d /var/cache/fc 0755 root root - -
@@ -78,11 +87,16 @@ check "var: the files left are named" grep -qxF '  /var/lib/base/added
 check "var: logs, caches and temporary files go" \
     test ! -e "$R/var/log/app/app.log" -a ! -e "$R/var/log/fontconfig.log" -a ! -e "$R/var/cache/fc/x.cache-9" -a ! -e "$R/var/tmp/t"
 check "var: the base's file stays" test -f "$R/var/lib/base/file"
-if command -v systemd-tmpfiles >/dev/null; then
+if command -v systemd-tmpfiles >/dev/null && command -v systemd-sysusers >/dev/null; then
     N="$W/new"
     mkdir -p "$N/etc"
     printf 'root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n' > "$N/etc/passwd"
     printf 'root:x:0:\ndaemon:x:1:\n' > "$N/etc/group"
+    check "systemd-sysusers takes the lines" systemd-sysusers --root="$N" "$R/usr/lib/sysusers.d/psboot-users.conf"
+    check "and makes the users and groups with their ids" test "$(grep -h '^svc:\|^extra:' "$N/etc/passwd" "$N/etc/group")" = \
+        "svc:x:990:990:A service:/var/lib/new:/usr/sbin/nologin
+svc:x:990:daemon
+extra:x:992:"
     check "systemd-tmpfiles takes the lines" systemd-tmpfiles --root="$N" --create "$R/usr/lib/tmpfiles.d/psboot-var.conf"
     check "and makes the directories as they were" test "$(cd "$N" && stat -c '%n %a %u:%g' var/lib/daemons \
         var/lib/new/nested 'var/lib/with space' && readlink var/lib/link)" = "var/lib/daemons 2770 1:1
