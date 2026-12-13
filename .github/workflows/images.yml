@@ -147,6 +147,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
           NAME: ${{ matrix.name }}
           BASE: ${{ matrix.base }}
+          ALIASES: ${{ matrix.aliases }}
           KERNEL: ${{ matrix.kernel }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -156,9 +157,16 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/$PLATFORM-$NAME"
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          # A base mirrored by hand on ghcr.io is built from the mirror: altlinux.space gives runners ~9 MB/s.
           base="$BASE"
-          mirror="$image-base:${base##*:}"
+          # With aliases, by the manifest's digest: they are the upstream tags of the very base built on.
+          if [ -n "$ALIASES" ]; then
+            sudo skopeo inspect --raw --retry-times 3 "docker://$BASE" > "$RUNNER_TEMP/base.json"
+            digest="sha256:$(sha256sum < "$RUNNER_TEMP/base.json" | cut -d' ' -f1)"
+            echo "base_digest=$digest" >> "$GITHUB_OUTPUT"
+            base="${BASE%:*}@$digest"
+          fi
+          # A base mirrored by hand on ghcr.io is built from the mirror: altlinux.space gives runners ~9 MB/s.
+          mirror="$image-base:${BASE##*:}"
           if sudo skopeo inspect --raw "docker://$mirror" >/dev/null 2>&1; then
             [ "$GITHUB_EVENT_NAME" = pull_request ] ||
               sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
@@ -255,6 +263,7 @@ jobs:
         if: github.event_name != 'pull_request'
 
       - name: Push and sign
+        id: push
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ steps.build.outputs.image }}
@@ -274,11 +283,45 @@ jobs:
             sudo podman push --digestfile "$RUNNER_TEMP/digest" "$IMAGE:$t"
             digests+=("$(cat "$RUNNER_TEMP/digest")")
           done
+          echo "digest=${digests[0]}" >> "$GITHUB_OUTPUT"
           # Keyless: Fulcio's certificate names this workflow and ref, Rekor logs it.
           # The .sig tag format: containers/image (podman, skopeo, bootc) checks no other.
           cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
           for d in $(printf '%s\n' "${digests[@]}" | sort -u); do
             cosign sign --yes --new-bundle-format=false --use-signing-config=false "$IMAGE@$d"
+          done
+
+      # On a pull request too, which pushes none: it shows what main would.
+      - name: Aliases
+        if: matrix.aliases && !inputs.kernel_tag
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          BASE: ${{ matrix.base }}
+          BASE_DIGEST: ${{ steps.build.outputs.base_digest }}
+          TAG: ${{ matrix.tag }}
+          ALIASES: ${{ matrix.aliases }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          # The base's upstream tags that match aliases and name, now, the manifest it was built from: pushed as tags
+          # of :$TAG's digest, which its signature covers. One that upstream moves on is no longer updated, as upstream's.
+          fail() {
+            [ "$GITHUB_EVENT_NAME" = pull_request ] && { echo "::warning::$1"; exit 0; }
+            echo "::error::$1"; exit 1
+          }
+          repo="${BASE%:*}"
+          sudo skopeo list-tags --retry-times 3 "docker://$repo" > "$RUNNER_TEMP/tags.json" ||
+            fail "could not list $repo's tags: no aliases"
+          found=()
+          # Never a dated tag: ours are <tag>-<YYYYMMDD>, <YYYYMMDD> for latest.
+          for t in $(jq -r '.Tags[]' "$RUNNER_TEMP/tags.json" | grep -xE "$ALIASES" | grep -vxE '(.*-)?[0-9]{8}' | grep -vxF "$TAG"); do
+            sudo skopeo inspect --raw --retry-times 3 "docker://$repo:$t" > "$RUNNER_TEMP/alias.json" ||
+              fail "could not read $repo:$t: no aliases"
+            if [ "sha256:$(sha256sum < "$RUNNER_TEMP/alias.json" | cut -d' ' -f1)" = "$BASE_DIGEST" ]; then found+=("$t"); fi
+          done
+          echo "$repo@$BASE_DIGEST is also ${found[*]:-nothing else} upstream"
+          [ -n "$DIGEST" ] || exit 0
+          for a in "${found[@]}"; do
+            sudo skopeo copy --retry-times 3 --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:$a"
           done
 
   # Disk images from what image pushed; a newer run's disk job cancels this one.

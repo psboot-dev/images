@@ -26,6 +26,10 @@
   th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   .sub { color: var(--dim); }
   td code.sub { display: block; }
+  .aka { display: block; font-size: 13px; }
+  .aka button { margin: 0 0 0 4px; padding: 0; border: 0; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: inherit; vertical-align: 0; }
+  .aka button:hover { color: var(--accent); text-decoration: underline; }
   button { font: 12px system-ui, sans-serif; margin-left: 6px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line);
     background: none; color: var(--dim); cursor: pointer; vertical-align: 1px; }
   button:hover { color: var(--accent); border-color: var(--accent); }
@@ -74,28 +78,36 @@ function code(text) {
   return el("code", { className: "ref" }, ...text.split(/(?<=\/)/).flatMap((t) => [el("span", { textContent: t }), el("wbr")]));
 }
 
+// A button that copies text, showing label.
+function copy(text, label) {
+  const b = el("button", { type: "button", textContent: label, title: "Copy " + text });
+  b.onclick = () => navigator.clipboard.writeText(text).then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = label, 1500); });
+  return b;
+}
+
 function ref(text) {
-  const span = el("span", {}, code(text));
-  if (navigator.clipboard) {
-    const b = el("button", { type: "button", textContent: "Copy", title: "Copy " + text });
-    b.onclick = () => navigator.clipboard.writeText(text).then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); });
-    span.append(b);
-  }
-  return span;
+  return el("span", {}, code(text), navigator.clipboard ? copy(text, "Copy") : null);
+}
+
+// Other tags of the same image (upstream's names for its base), each copied as a reference.
+function aka(image, tags) {
+  return el("span", { className: "sub aka" }, "also", ...tags.map((t) =>
+    navigator.clipboard ? copy(image + ":" + t, ":" + t) : el("code", { textContent: " :" + t })));
 }
 
 function platform(key, p) {
   const prefix = p.prefix || "", disks = p.disks || {}, cols = columns.filter((c) =>
     c === "Kernel" ? (p.images || []).some((i) => i.kernel) : c !== "Disk image" || p.disks);
   // No tag: a per_release entry with no disk image, shown as :<release>.
-  const row = (base, kernel, name, tag) => {
+  const row = (base, kernel, name, tag, aliases = []) => {
     const r = prefix + name + ":" + (tag || "<release>"), d = prefix + name + "-disk:" + tag, digest = disks[name + ":" + tag];
     const disk = digest ? el("span", {}, ref(d),
       el("code", { className: "sub", textContent: digest.slice(0, 19), title: digest })) : el("span", { className: "sub", textContent: "none" });
     const cells = { Image: tag ? ref(r) : code(r), Base: code(base), Kernel: kernel || null, "Disk image": disk };
+    if (aliases.length) cells.Image.append(aka(prefix + name, aliases));
     const tr = el("tr", {}, ...cols.map((c) => { const td = el("td", {}, cells[c]); td.dataset.label = c; return td; }));
     // What the search looks in.
-    tr.dataset.q = [r, base, kernel, digest ? d : "", tag].join(" ").toLowerCase();
+    tr.dataset.q = [r, base, kernel, digest ? d : "", tag, ...aliases.map((a) => prefix + name + ":" + a)].join(" ").toLowerCase();
     return tr;
   };
   const table = (rows) => el("table", {}, el("thead", {}, el("tr", {}, ...cols.map((c) => el("th", { textContent: c })))),
@@ -104,7 +116,7 @@ function platform(key, p) {
   const out = [el("h2", {}, (labels[key] || key) + " ", el("small", { textContent: key }))];
   if (p.runtime) out.push(el("p", {}, "Installer runtime: ", el("code", { textContent: p.runtime })));
   if (p.images && p.images.length)
-    out.push(el("div", {}, table(p.images.map((i) => row(i.base, i.kernel, i.name, i.tag)))));
+    out.push(el("div", {}, table(p.images.map((i) => row(i.base, i.kernel, i.name, i.tag, i.aliases)))));
   if (p.per_release && p.per_release.length) {
     out.push(el("div", {}, el("h3", {}, "Per Fedora release"),
       el("p", { textContent: "Built for each Fedora release as :<release>, the newest also as :latest." }), table(p.per_release.flatMap((i) => {
