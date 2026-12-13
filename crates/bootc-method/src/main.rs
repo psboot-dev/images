@@ -33,6 +33,7 @@ Run by the installer:
           [-- BOOTC ARGS]
   contract              the method contract it speaks
 
+install formats ESP; composefs needs one, ostree installs without (its boot entries are in the root's /boot).
 IMAGE is the registry's, which the installed system follows. --source oci:DIR installs it from DIR, an OCI image
 layout holding that one image (skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:DIR), fetching nothing.";
 

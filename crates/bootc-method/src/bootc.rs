@@ -105,7 +105,19 @@ pub fn write_tree(tree: &str) -> Res {
     fs::create_dir_all(dir).and_then(|_| fs::write(TREE, tree)).map_err(|e| format!("{TREE}: {e}"))
 }
 
+/// composefs needs an ESP. ostree's entries stay in the root's /boot, so it needs none: an installer gives none where
+/// the disk's ESP is the platform's loader's, which the method would format.
+fn needs_esp(backend: Backend, esp: Option<&str>) -> Res {
+    match (backend, esp) {
+        (Backend::Composefs, None) => Err("composefs puts kernels and boot entries on an ESP, and none was given \
+            (--esp): without one only the ostree backend installs"
+            .into()),
+        _ => Ok(()),
+    }
+}
+
 pub fn install(i: &Install) -> Res {
+    needs_esp(i.backend, i.esp)?;
     if let Some(esp) = i.esp {
         mkfs_esp(esp)?;
     }
@@ -274,6 +286,14 @@ mod tests {
         assert_eq!(source_imgref(&i), "registry:ghcr.io/a/ps5-b:stable");
         i.source = Some("/run/s");
         assert_eq!(source_imgref(&i), "oci:/run/s");
+    }
+
+    #[test]
+    fn esps() {
+        assert_eq!(needs_esp(Backend::Ostree, None), Ok(()));
+        assert_eq!(needs_esp(Backend::Ostree, Some("/dev/e")), Ok(()));
+        assert_eq!(needs_esp(Backend::Composefs, Some("/dev/e")), Ok(()));
+        assert!(needs_esp(Backend::Composefs, None).unwrap_err().contains("none was given (--esp)"));
     }
 
     #[test]
