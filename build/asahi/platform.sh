@@ -19,6 +19,25 @@ includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery updat
 EOF
 }
 
+# Mesa with the Asahi GPU driver from the SIG's copr (EL's has none): kept in the image for a desktop layered on
+# later, upgraded if the base has it, and taken out again if that fails. Only what its current build makes: older
+# builds' va, vdpau and xatracker drivers are still there and want their own mesa-filesystem.
+el_asahi_mesa() {
+    local repo=/etc/yum.repos.d/hyperscale-asahi-mesa.repo mesa
+    cat > "$repo" <<EOF
+[copr:copr.fedorainfracloud.org:group_centoshyperscale:asahi]
+name=CentOS Hyperscale Asahi copr: Mesa
+baseurl=https://download.copr.fedorainfracloud.org/results/@centoshyperscale/asahi/epel-${VERSION_ID%%.*}-\$basearch/
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/@centoshyperscale/asahi/pubkey.gpg
+priority=50
+includepkgs=mesa-dri-drivers mesa-filesystem mesa-libEGL* mesa-libGL* mesa-libgbm* mesa-vulkan-drivers
+EOF
+    mapfile -t mesa < <(rpm -qa --qf '%{NAME}\n' 'mesa-*')
+    [ ${#mesa[@]} -eq 0 ] || dnf -y upgrade "${mesa[@]}" ||
+        { echo "::warning::the copr's Mesa does not install on ${ID:-} ${VERSION_ID:-}"; rm -f "$repo"; }
+}
+
 # psboot_asahi_boot <dir>: psboot-asahi's update-m1n1/ files at psboot-asahi.rev's commit there
 # (ghcr.io/<owner>/psboot-asahi, each checked against its digest), and update-m1n1 set to take them.
 psboot_asahi_boot() {
@@ -51,7 +70,7 @@ EOF
 
 rpm_packages() {
     local p
-    [ "${ID:-}" = fedora ] || el_asahi_repo
+    [ "${ID:-}" = fedora ] || { el_asahi_repo; el_asahi_mesa; }
     # dracut-asahi: the ESP's firmware (Wi-Fi, Bluetooth, trackpad; the Asahi installer put it there) in the
     # initramfs. speakersafetyd: the kernel keeps the speakers quiet without it.
     dnf -y install dracut-asahi speakersafetyd || { echo "no dracut-asahi or speakersafetyd for ${ID:-} ${VERSION_ID:-}" \
