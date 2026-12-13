@@ -111,14 +111,18 @@ jobs:
             skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:$src"
           fi
 
+      # Oldest first, at most 100 a run.
       - name: Prune untagged runtimes
         if: steps.r.outputs.built == 'true'
-        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
-        with:
-          package-name: ps5-install-runtime
-          package-type: container
-          delete-only-untagged-versions: "true"
-          min-versions-to-keep: 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          versions="users/$GITHUB_REPOSITORY_OWNER/packages/container/ps5-install-runtime/versions"
+          untagged="$(gh api --paginate "$versions?per_page=100" \
+            --jq '.[] | select((.metadata.container.tags // []) == []) | "\(.created_at) \(.id)"')"
+          for id in $(sort -k1,1 -k2,2n <<<"$untagged" | head -n 100 | cut -d' ' -f2); do
+            gh api -X DELETE "$versions/$id" --silent
+          done
 
   # Also by hand: bump starts it on psboot-ps5-bump, whose runtime is main's.
   install:

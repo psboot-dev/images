@@ -435,14 +435,19 @@ jobs:
             sudo podman artifact push "$IMAGE-disk:$t"
           done
 
+      # Untagged versions, oldest first, but the newest two: the image list names disk images by digest, and the one
+      # it still names stays until it is published again.
       - name: Prune old disk images
-        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
-        with:
-          package-name: ps5-${{ matrix.name }}-disk
-          package-type: container
-          delete-only-untagged-versions: "true"
-          # The image list names disk images by digest: the one it still names stays until it is published again.
-          min-versions-to-keep: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ps5-${{ matrix.name }}-disk
+        run: |
+          versions="users/$GITHUB_REPOSITORY_OWNER/packages/container/$PACKAGE/versions"
+          untagged="$(gh api --paginate "$versions?per_page=100" \
+            --jq '.[] | select((.metadata.container.tags // []) == []) | "\(.created_at) \(.id)"')"
+          for id in $(sort -k1,1 -k2,2n <<<"$untagged" | head -n -2 | head -n 100 | cut -d' ' -f2); do
+            gh api -X DELETE "$versions/$id" --silent
+          done
 
   images-ok:
     if: always()
