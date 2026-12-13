@@ -59,7 +59,7 @@ platform_setup() {
     cp -RP /ctx/ps5/fetched/psboot-ps5/. /
     cp -RP /ctx/ps5/rootfs/. /
     install -D -m 0644 /ctx/ps5/fetched/runtime /usr/lib/ps5-install/runtime
-    for c in e2fsck tune2fs resize2fs mount umount; do
+    for c in mount umount; do
         command -v "$c" >/dev/null || { echo "ps5-install needs $c" >&2; exit 1; }
     done
 }
