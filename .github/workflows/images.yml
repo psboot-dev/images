@@ -54,6 +54,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
           ONLY: ${{ inputs.only }}
+          PR: ${{ github.event.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # A pull request shares the free plan's 20 runners with the other
           # pull requests whose CI is running now; main takes them all.
@@ -97,6 +99,37 @@ jobs:
           else
             echo "::warning::could not read the current Fedora releases from Bodhi; building without the per-release variants"
           fi
+          # A pull request builds the images its files reach: a platform's directory its platform's images, a
+          # family's script that family's (by name: build.sh finds the family in the image), an images.json entry
+          # that entry; anything else shared, all. A dispatch on the branch with only=all builds them all.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            all=false platforms=() families=()
+            while read -r f; do
+              case $f in
+                *.md) ;;
+                build/ps5/* | build/asahi/*) platforms+=("$(cut -d/ -f2 <<<"$f")") ;;
+                build/family-*.sh) families+=("$(sed 's|build/family-\(.*\)\.sh|\1|' <<<"$f")") ;;
+                kernel/rpm.sh | kernel/deb.sh | kernel/pacman.sh) families+=("$(sed 's|kernel/\(.*\)\.sh|\1|' <<<"$f")") ;;
+                .github/images.json) ;;
+                Containerfile | build/* | kernel/package.sh | kernel/kernel-image-ps5.spec | kernel/Containerfile.repack | \
+                  .github/workflows/images.yml) all=true ;;
+              esac
+            done < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
+            if [ "$all" != true ]; then
+              # Entries new or changed in images.json, by platform, name and base (per_release: without the release).
+              entries='[to_entries[] | .key as $p | (.value.images[]?, .value.per_release[]?) | . + {platform: $p}]'
+              old="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/.github/images.json?ref=$BASE_SHA" |
+                jq -c "$entries")"
+              changed="$(jq -c --argjson old "$old" "$entries"' - $old | map({platform, name, base})' .github/images.json)"
+              fam='def fam: if .name == "arch" then "pacman" elif .name == "debian" then "deb"
+                elif (.name | startswith("alt-")) then "alt" else "rpm" end;'
+              variants="$(jq -c --argjson c "$changed" --args "$fam"'[.[] | select(
+                (.platform | IN($ARGS.positional[0] | split(" ")[])) or (fam | IN($ARGS.positional[1] | split(" ")[])) or
+                (. as $v | any($c[]; .platform == $v.platform and .name == $v.name and
+                  (.base == $v.base or (.base | test(":") | not)))))]' "${platforms[*]}" "${families[*]}" <<<"$variants")"
+              echo "This pull request reaches: platforms ${platforms[*]:-none}, families ${families[*]:-none}, entries $changed"
+            fi
+          fi
           # A platform's first kernel comes from kernel.yml on main. The kernel images may still be private.
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN" >/dev/null
           for p in $(jq -r '[.[].platform] | unique[]' <<<"$variants"); do
@@ -110,7 +143,7 @@ jobs:
             variants="$(jq -c --arg o "$ONLY" "$up"'[.[] | up as $t | select(any((.name, "\(.platform)-\(.name)") |
               (., "\(.):\($t)"); IN($o | split(",") | .[] | gsub(" "; ""))))]' <<<"$variants")"
           fi
-          [ "$(jq length <<<"$variants")" -gt 0 ] || { echo "::error::no image named $ONLY"; exit 1; }
+          [ -z "$ONLY" ] || [ "$(jq length <<<"$variants")" -gt 0 ] || { echo "::error::no image named $ONLY"; exit 1; }
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
           # Disk images: the PS5's layout only.
           echo "disks=$(jq -c '[.[] | select(.platform == "ps5")]' <<<"$variants")" >> "$GITHUB_OUTPUT"
@@ -118,6 +151,7 @@ jobs:
 
   image:
     needs: variants
+    if: needs.variants.outputs.matrix != '[]'
     name: ${{ matrix.platform }}-${{ matrix.name }}:${{ matrix.tag }}
     runs-on: ${{ matrix.platform == 'asahi' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     permissions:
