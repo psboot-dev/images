@@ -173,7 +173,7 @@ The layer ([`build/ps5/`](build/ps5)) adds:
   `psboot-bless.service`, which count a boot as good at `boot-complete.target`; warm reboots by kexec into
   stage-1 (`ps5-warm-reboot.service`), Bluetooth pairings from stage-1 and a udev rule for the M.2 SSD's GPT;
 - ps5-linux-image's Wi-Fi and Bluetooth helpers (in `ps5-platform`);
-- `ps5-grow-root.service` and a udev rule for the Bluetooth chips;
+- a udev rule for the Bluetooth chips;
 - no suspend or hibernation ([`50-ps5.conf`](build/ps5/rootfs/usr/lib/systemd/sleep.conf.d/50-ps5.conf)):
   the PS5 does not wake up from it, so logind refuses it whatever asks (a TV turned off, an idle timer, the
   power menu).

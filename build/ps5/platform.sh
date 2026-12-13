@@ -53,9 +53,6 @@ platform_setup() {
     [ -f /usr/lib/systemd/system/ps5-stage-firmware.service ] ||
         { echo "no ps5-stage-firmware.service" >&2; exit 1; }
     [ -x /usr/libexec/ps5/ps5-bt-sync ] || { echo "no /usr/libexec/ps5/ps5-bt-sync" >&2; exit 1; }
-    for c in findmnt lsblk blkid sfdisk partx resize2fs; do
-        command -v "$c" >/dev/null || { echo "ps5-grow-root needs $c" >&2; exit 1; }
-    done
     { [ -s /ctx/ps5/fetched/psboot-ps5.ref ] && [ -s /ctx/ps5/fetched/runtime ]; } ||
         { echo "no build/ps5/fetched: run build/ps5/fetch.sh before the build" >&2; exit 1; }
     psboot_ps5_check /ctx/ps5/fetched/psboot-ps5 "$(cat /ctx/ps5/fetched/psboot-ps5.ref)"
