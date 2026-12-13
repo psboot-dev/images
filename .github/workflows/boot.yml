@@ -140,11 +140,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [ostree, composefs, convert, convert-usb]
+        backend: [ostree, composefs, convert, convert-usb, usb]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, or converting an install
+      - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, converting an install, or to a blank USB drive
         env:
           BACKEND: ${{ matrix.backend }}
           RUNTIME: ${{ needs.runtime.outputs.ref }}
@@ -169,7 +169,7 @@ jobs:
             echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             sudo podman push "$image"
           fi
-          if [ "$BACKEND" = convert-usb ]; then
+          if [ "$BACKEND" = convert-usb ] || [ "$BACKEND" = usb ]; then
             # The USB drive's FAT gets psboot from the image: psboot-ps5's artifact, at the commit psboot-ps5.rev pins.
             artifact="ghcr.io/$owner/psboot-ps5:${rev::12}"
             image+="-psboot-${rev::12}"
@@ -183,6 +183,58 @@ jobs:
               echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
               sudo podman push "$image"
             fi
+          fi
+          if [ "$BACKEND" = usb ]; then
+            # A blank loop disk stands in for the USB drive: ps5-install auto, as stage-1 runs it with the settings
+            # the payload gives it for a drive without Linux, finds the drive by its size, partitions it and installs
+            # ext4 on ostree through the runtime.
+            sudo env IMAGE="$image" RUNTIME="$RUNTIME" BIN="$PWD/work/psboot-ps5-test/ps5-install" \
+              TESTS="$PWD/work/psboot-ps5-test/psboot-ps5-tests" bash -euo pipefail <<'USB'
+          W="$(mktemp -d)"
+          mkdir "$W/m"
+          truncate -s 40G "$W/usb.img"
+          loop="$(losetup -P --show -f "$W/usb.img")"
+          size="$(blockdev --getsize64 "$loop")"
+          auto() {
+              printf 'image=%s\ntarget=usb\nusb_size=%s\nruntime=%s\n' "$IMAGE" "$1" "$RUNTIME" >"$W/install.conf"
+              env PS5_INSTALL_CONF="$W/install.conf" PS5_INSTALL_NET=lo PS5_INSTALL_USB="${loop#/dev/}" "$BIN" auto LABEL=ps5root
+          }
+          # Another size: no drive of it, refused, the disk left as it is.
+          if auto "$((size + 512))"; then exit 1; fi
+          [ -z "$(blkid -p -o value -s PTTYPE "$loop")" ]
+          auto "$size"
+          sfdisk --verify "$loop"
+          dump="$(sfdisk --dump "$loop")"
+          echo "$dump"
+          grep -q 'name="ps5boot"' <<<"$dump" && grep -q 'name="ps5root"' <<<"$dump"
+          udevadm settle 2>/dev/null || sleep 1
+          [ "$(blkid -p -o value -s TYPE "${loop}p1")" = ext4 ] && [ "$(blkid -p -o value -s LABEL "${loop}p1")" = ps5root ]
+          [ "$(blkid -p -o value -s TYPE "${loop}p2")" = vfat ]
+          mount "${loop}p1" "$W/m"
+          entry="$(cat "$W"/m/boot/loader/entries/*.conf)"
+          echo "$entry"
+          grep -q '^options .*root=LABEL=ps5root ' <<<"$entry"
+          [ -d "$W/m/boot/efi" ]
+          ls "$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"/usr/lib/modules/*/vmlinuz
+          # Boot counting on it, as for btrfs on ostree: psboot-ps5 load gives the entry its tries.
+          mount -o remount,bind,ro "$W/m"
+          PSBOOT_PS5_INSTALLED="$W/m" "$TESTS" --exact count::tests::installed_load
+          ls "$W"/m/boot/loader/entries/*+3.conf
+          umount "$W/m"
+          # The image's psboot on the FAT: U-Boot and a UKI with a kernel in it.
+          mount -o ro "${loop}p2" "$W/m"
+          ls -R "$W/m"
+          [ -s "$W/m/psboot/uboot-shim" ] && [ "$(stat -c %s "$W/m/EFI/BOOT/BOOTX64.EFI")" -gt 4000000 ]
+          umount "$W/m"
+          [ ! -e /run/ps5-install-runtime ]
+          # Installed: the same settings again leave it alone.
+          if auto "$size"; then exit 1; fi
+          [ "$(blkid -p -o value -s LABEL "${loop}p1")" = ps5root ]
+          losetup -d "$loop"
+          rm -rf "$W"
+          echo "=== a blank USB drive, partitioned and installed ok ==="
+          USB
+            exit 0
           fi
           tests=
           [ "$BACKEND" != ostree ] || tests=work/psboot-ps5-test/psboot-ps5-tests
