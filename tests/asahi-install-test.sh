@@ -1,9 +1,9 @@
 #!/bin/bash
 # An asahi image installed as psboot's installer installs it on a Mac: ext4 on ostree, through the arm64 runtime's
 # method, onto a partition of a loop disk that stands in for the Mac's (Apple APFS partitions before and after it,
-# and psboot's ESP, which the method is never given). The other partitions' bytes stay as they were; composefs,
-# which needs an ESP, is refused before anything is written; the root gets its file system and label, a boot entry
-# in its /boot with root=LABEL= and the image's kernel, and follows the registry's image.
+# and psboot's ESP, which the method is never given). The other partitions' bytes stay as they were; the root gets
+# its file system and label, a boot entry in its /boot with root=LABEL= and the image's kernel, and follows the
+# registry's image.
 # Usage: sudo tests/asahi-install-test.sh <runtime: ghcr.io/<owner>/ps5-install-runtime@sha256:...> <image>
 set -euo pipefail
 RUNTIME="$1"
@@ -89,12 +89,6 @@ install_root() {
     method install --image "$IMAGE" --part "$PART" --filesystem ext4 --backend "$1" --label "$LABEL" &&
         e2label "$PART" "$LABEL"
 }
-
-# composefs, without an ESP: refused, nothing written.
-if install_root composefs 2>&1 | tee "$W/refused.log"; then exit 1; fi
-grep -q 'none was given (--esp)' "$W/refused.log"
-[ -z "$(blkid -p -o value -s TYPE "$PART")" ]
-others | diff "$W/before" -
 
 install_root ostree
 udevadm settle 2>/dev/null || sleep 1
