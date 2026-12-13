@@ -81,19 +81,19 @@ an entry in `.github/images.json`, and a runner for its architecture in
 The catalog workflow publishes `catalog.json` (and `images.json`) on Pages:
 [images.psboot.dev/catalog.json](https://images.psboot.dev/catalog.json), shown by
 [images.psboot.dev](https://images.psboot.dev/) ([`web/index.html`](web/index.html)). It says everything a
-reader needs; nothing is put together from names. `version` is 2 (a reader of another version stops), and
+reader needs; nothing is put together from names. `version` is 3 (a reader of another version stops), and
 `platforms` has, per platform of `.github/images.json`:
 
 - `method`: how the list installs. `bootc` (an image installed by bootc) is the only one so far; a list of
   raw disk images would be `disk`, one of root file systems (from kiwi or distrobuilder recipes) `rootfs`;
 - `runtime`: the installer's runtime, `ghcr.io/<owner>/ps5-install-runtime` by digest (`ps5` only);
 - `images`: each entry of `.github/images.json` with its `image` (`ghcr.io/<owner>/<platform>-<name>:<tag>`),
-  `tag`, `aliases` (those of its image's tags now the same manifest, version-sorted) and `disk`, its disk image
-  by digest (`ghcr.io/<owner>/<platform>-<name>-disk:<tag>@sha256:…`) when one is built;
-- `per_release`: each entry with its `image` at `latest` (the newest release) and `releases`: those with a disk
-  image, `latest` first, then the newest, each with its `tag`, `image` and `disk`.
+  `tag` and `aliases` (those of its image's tags now the same manifest, version-sorted);
+- `per_release`: each entry with its `image` at `latest` (the newest release) and `releases`: the release tags
+  its image has (`latest` and the release numbers, not the dated ones), `latest` first, then the newest, each with
+  its `tag` and `image`; none before the image is pushed.
 
-psboot-ps5's payload reads the `ps5` list and installs a disk image by its digest.
+psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image picked with the `runtime`.
 
 ## CI
 
@@ -105,16 +105,14 @@ psboot-ps5's payload reads the `ps5` list and installs a disk image by its diges
   that kernel.
 - [`images`](.github/workflows/images.yml): after each successful kernel run on main (so daily, even
   when the kernel did not change), on pull requests (build and check, no push), by hand. Builds every
-  image, checks the kernel pin and the first-user prompt, pushes and signs; then the `ps5` disk images.
+  image, checks the kernel pin and the first-user prompt, pushes and signs.
   A pull request builds only the images its files reach: `build/<platform>/` that platform's,
   `build/family-<family>.sh` that family's, a new or changed `images.json` entry that entry, anything
   else shared (`Containerfile`, `build/build.sh`, this workflow) all of them.
   By hand, `only` builds some (names or `<platform>-<name>`s, each with an optional `:<base's tag>`),
   `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
-  `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), with no disk image, and `psboot_ps5` builds the
+  `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), and `psboot_ps5` builds the
   `ps5` images with another `psboot-ps5`'s `rootfs.tar`, pushed only with `kernel_tag`.
-- [`disk`](.github/workflows/disk.yml): by hand. One `ps5` disk image (`variant`, optional `size_mb`)
-  as a workflow artifact, kept 7 days.
 - [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
@@ -122,7 +120,7 @@ psboot-ps5's payload reads the `ps5` list and installs a disk image by its diges
   and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
   ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
-  package family, [`tests/disk-test.sh`](tests/disk-test.sh), `cargo test`, and that `build/ps5/psboot-ps5.rev`
+  package family, `cargo test`, and that `build/ps5/psboot-ps5.rev`
   pins a commit with `psboot-ps5` and its `test-<commit>` on ghcr.io.
 - [`bump`](.github/workflows/bump.yml): daily, by hand. The `psboot-ps5-bump` pull request moves
   `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `psboot-ps5` on ghcr.io, and starts
@@ -143,12 +141,10 @@ sudo bash kernel/build.sh                 # OGC_TAG=<tag> for Bazzite's, PSBOOT_
 sudo bash build/ps5/fetch.sh              # PSBOOT_PS5_REF=<ref> for another psboot-ps5
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
-sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img
-sudo bash tests/disk-test.sh                # and the other tests/*.sh
+sudo bash tests/kernel-pin-test.sh        # and the other tests/*.sh
 ```
 
-On arm64 with rosetta, image builds work with `--build-arg LINT=0`; disks don't (`bootc install` fails
-there), so build them in CI (`disk` workflow).
+On arm64 with rosetta, image builds work with `--build-arg LINT=0`.
 
 An Apple Silicon image, on arm64 Linux:
 
@@ -181,26 +177,11 @@ The layer ([`build/ps5/`](build/ps5)) adds:
 How these behave at boot (boot counting, reboots, the menu, `cmdline.txt`) is in
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5).
 
-Every build pushes `ghcr.io/<owner>/ps5-<name>-disk` with the image's tag (and `latest` for a `per_release`
-image's newest release): an OCI artifact holding a zstd disk image, ext4 on bootc's ostree backend.
-
-```
-p1 ext4 "ps5root"  bootc root
-p2 FAT  "boot"     psboot/uboot-shim, EFI/BOOT/BOOTX64.EFI (from the image's /usr/lib/psboot)
-```
-
-```sh
-oras pull ghcr.io/<owner>/ps5-bazzite-disk:stable
-zstd -d ps5-bazzite-stable.img.zst
-```
-
-The disk image is only as big as its content; the root grows to the USB drive on first boot. It
-follows the tag it was made from. There is no user yet: the first-user setup above asks.
-
-Other roots (btrfs, xfs, bootc's composefs backend, converting one in place) come from
+Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) is made, and converted in place, by
 `ghcr.io/<owner>/ps5-install-runtime`: [`runtime/`](runtime) with this repository's method
 ([`crates/bootc-method`](crates/bootc-method)), which psboot-ps5's `ps5-install` runs by the method contract in
-psboot-ps5's README; the method knows bootc, `ps5-install` the PS5's drives. An image names its runtime in
+psboot-ps5's README; the method knows bootc, `ps5-install` the PS5's drives. An installed root follows the image
+and tag it was installed from, and has no user yet: the first-user setup above asks. An image names its runtime in
 `/usr/lib/ps5-install/runtime`. Installing, the M.2 SSD and the payload are in
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5).
 
@@ -229,7 +210,7 @@ Debian or Universal Blue. Report problems here, not to them.
 ## Not done yet
 
 - PS5: only tested on a PS5 Slim; untested on a PS5 Pro.
-- Apple Silicon: untested, no disk image or installer yet.
+- Apple Silicon: untested, no installer yet.
 - AlmaLinux: untested on hardware.
 - bootcrew's Debian and Ubuntu bases.
 - Checking image signatures: the images carry no policy for them.

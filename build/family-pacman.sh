@@ -62,7 +62,7 @@ relink_bootc() {
 }
 
 ensure_first_user_setup() {
-    # Disk images come from `bootc install`, which writes no user, and
+    # A root comes from `bootc install`, which writes no user, and
     # arch-bootc has no installer that would. A desktop with its own
     # first-boot setup asks for one; elsewhere systemd-homed does, on the
     # console. Same choice as in family-rpm.sh.

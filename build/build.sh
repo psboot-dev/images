@@ -87,7 +87,7 @@ quirks before
 install_kernel
 install_systemd_boot
 ensure_first_user_setup
-# Disk images come from this image's own `bootc install`, which runs podman.
+# bootc install run from the image itself, bootc's usual way to install one, runs podman.
 command -v podman >/dev/null || install_podman
 command -v podman >/dev/null || { echo "no podman: bootc install would fail" >&2; exit 1; }
 KVER="$(kver)"
