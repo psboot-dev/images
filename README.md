@@ -65,8 +65,8 @@ the display manager, on Arch, Debian and ALT's Onyx.
 | `asahi-kernel` | [`kernel/asahi/build.sh`](kernel/asahi/build.sh): Asahi's Linux at [`kernel/asahi/linux.rev`](kernel/asahi/linux.rev), Fedora Asahi Remix's config at `CONFIG_REF` in that script, with [`kernel/asahi/asahi.config`](kernel/asahi/asahi.config) |
 
 Each kernel `.rev` file is a tag and its commit; the build fails when the tag has moved. These pins are
-bumped by hand. The ps5 kernel image also carries psboot-ps5's boot files (`ps5boot` at the commit
-[`Cargo.lock`](Cargo.lock) pins) and the name of the installer's runtime, in the `ps5-platform` package.
+bumped by hand. The ps5 kernel image also carries ps5-linux-image's helpers, in the `ps5-platform` package;
+psboot-ps5's files come with the image build ([PlayStation 5](#playstation-5)).
 
 ### A new platform
 
@@ -104,10 +104,11 @@ psboot-ps5's payload reads the `ps5` entry and installs a disk image by its dige
   image, checks the kernel pin and the first-user prompt, pushes and signs; then the `ps5` disk images.
   A pull request builds only the images its files reach: `build/<platform>/` that platform's,
   `build/family-<family>.sh` that family's, a new or changed `images.json` entry that entry, anything
-  else shared (`Containerfile`, `build/build.sh`, this workflow) all of them.
+  else shared (`Containerfile`, `build/build.sh`, this workflow) all of them; `Cargo.lock` the `ps5` ones.
   By hand, `only` builds some (names or `<platform>-<name>`s, each with an optional `:<base's tag>`),
-  and `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
-  `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), with no disk image.
+  `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
+  `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), with no disk image, and `ps5boot` builds the
+  `ps5` images with another ps5boot's `rootfs.tar`, pushed only with `kernel_tag`.
 - [`disk`](.github/workflows/disk.yml): by hand. One `ps5` disk image (`variant`, optional `size_mb`)
   as a workflow artifact, kept 7 days.
 - [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
@@ -134,6 +135,7 @@ On x86_64 Linux with root podman:
 
 ```sh
 sudo bash kernel/build.sh                 # OGC_TAG=<tag> for Bazzite's
+sudo bash build/ps5/fetch.sh              # PS5BOOT=<ref> for another ps5boot
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
 sudo bash disk/make-disk.sh localhost/ps5-bazzite ps5-bazzite.img
@@ -157,13 +159,15 @@ The layer ([`build/ps5/`](build/ps5)) adds:
 
 - the kernel arguments of every deployment, in
   [`10-ps5.toml`](build/ps5/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml);
-- psboot-ps5's boot files in `/usr/lib/ps5boot/`, `ps5boot`, `ps5-install` and `psbootctl`, and
-  ps5-linux-image's Wi-Fi and Bluetooth helpers (all in `ps5-platform`);
-- `psboot-update.service`, which puts a newer psboot on the boot partition at every boot;
-  `ps5boot-health.service` and `ps5boot-bless.service`, which count a boot as good at
-  `boot-complete.target`; warm reboots by kexec into stage-1 (`ps5-warm-reboot.service`);
-  `ps5-grow-root.service`; Bluetooth pairings from stage-1 and udev rules for the M.2 SSD's GPT and the
-  Bluetooth chips.
+- psboot-ps5's files, `rootfs.tar` of `ghcr.io/<owner>/ps5boot` at the commit [`Cargo.lock`](Cargo.lock)
+  pins, unpacked at `/` and owned by no package ([`build/ps5/fetch.sh`](build/ps5/fetch.sh)): its boot
+  files in `/usr/lib/ps5boot/`, `ps5boot`, `ps5-install` and `psbootctl`; psboot's
+  `psboot-update.service`, which puts a newer psboot on the boot partition at every boot, and
+  `psboot-health.service` (the checks in `/usr/lib/psboot/health.d` and `/etc/psboot/health.d`) and
+  `psboot-bless.service`, which count a boot as good at `boot-complete.target`; warm reboots by kexec into
+  stage-1 (`ps5-warm-reboot.service`), Bluetooth pairings from stage-1 and a udev rule for the M.2 SSD's GPT;
+- ps5-linux-image's Wi-Fi and Bluetooth helpers (in `ps5-platform`);
+- `ps5-grow-root.service` and a udev rule for the Bluetooth chips;
 - no suspend or hibernation ([`50-ps5.conf`](build/ps5/rootfs/usr/lib/systemd/sleep.conf.d/50-ps5.conf)):
   the PS5 does not wake up from it, so logind refuses it whatever asks (a TV turned off, an idle timer, the
   power menu).
@@ -250,8 +254,9 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 | Artifact | Licenses |
 |---|---|
 | `ps5-kernel*` images, `kernel-ps5*` RPMs | GPL-2.0-only |
-| `ps5-platform` RPM (ps5-linux-image's helpers; psboot, `ps5boot`, `ps5-install` and `psbootctl` from psboot-ps5) | helpers: none stated upstream; psboot-ps5's: GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
-| `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s and `ps5-platform`'s |
+| `ps5-platform` RPM (ps5-linux-image's helpers) | none stated upstream |
+| psboot-ps5's `rootfs.tar` (psboot, `ps5boot`, `ps5-install`, `psbootctl`, their units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
+| `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s |
 | `asahi-kernel` image, `kernel-asahi*` RPMs | GPL-2.0-only (`asahi-platform`, the kernel pin: Apache-2.0) |
 | `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s, and psboot-asahi's m1n1 (MIT) and U-Boot (GPL-2.0) |
 
