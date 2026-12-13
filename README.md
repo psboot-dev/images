@@ -122,7 +122,8 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
   `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
-  and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
+  for amd64 and on an arm64 runner for arm64 (its tags end in `-arm64`: `latest-arm64`; one manifest per
+  architecture, no index), and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
   ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
   package family, `cargo test`, and that `build/ps5/psboot-ps5.rev`

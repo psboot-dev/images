@@ -1,7 +1,7 @@
 name: boot
 
-# ps5-install-runtime (where ps5-install runs crates/bootc-method) and bootc installs through it, with psboot-ps5's
-# ps5-install and the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at the commit
+# ps5-install-runtime (where an installer runs crates/bootc-method), for amd64 and arm64, and bootc installs through
+# it with psboot-ps5's ps5-install and the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at the commit
 # build/ps5/psboot-ps5.rev pins. The boot files are psboot-ps5's, from its psboot-ps5:<commit>.
 
 on:
@@ -35,38 +35,58 @@ jobs:
     with:
       paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|.github/workflows/boot.yml
 
-  # Tagged by its sources and base image, and src-<its sources> for images.yml. Images name it by its manifest's
+  # Tagged by its sources and base image, and src-<its sources> for images.yml; the arm64 build's tags end in -arm64
+  # (latest-arm64), so latest stays the PS5's. One manifest per architecture, no index: a catalog's list names its
+  # platform's by that manifest's digest, which an image store keeps as it is. Images name it by its manifest's
   # digest, so a key's manifest is pushed once and stays.
   runtime:
     needs: changes
     if: >-
       needs.changes.outputs.run == 'true' &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-    runs-on: ubuntu-26.04
+    name: runtime (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    # Each architecture's build sets its own.
     outputs:
-      ref: ${{ steps.r.outputs.ref }}
-      digest: ${{ steps.r.outputs.digest }}
-      built: ${{ steps.r.outputs.built }}
+      ref_amd64: ${{ steps.r.outputs.ref_amd64 }}
+      built_amd64: ${{ steps.r.outputs.built_amd64 }}
+      ref_arm64: ${{ steps.r.outputs.ref_arm64 }}
+      built_arm64: ${{ steps.r.outputs.built_arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Tools
+        if: matrix.arch == 'arm64'
+        run: |
+          for c in podman skopeo zstd jq; do
+            command -v "$c" >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq podman skopeo zstd jq; break; }
+          done
 
       - name: Build and push unless main has it
         id: r
         env:
+          ARCH: ${{ matrix.arch }}
           PR: ${{ github.event.number }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-runtime"
+          # The tags' ending: none for amd64.
+          arch=
+          [ "$ARCH" = amd64 ] || arch="-$ARCH"
           # Its sources: runtime/ and the method's crate (as images.yml has them).
           sources="$(find runtime crates Cargo.toml Cargo.lock -type f | sort)"
           # shellcheck disable=SC2086 # one path per word
           key="$( (sed -n 's/^FROM \([^ ]*\).*/\1/p' runtime/Containerfile | while read -r b; do
-            skopeo inspect --format '{{.Digest}}' "docker://$b"; done; cat $sources) | sha256sum | cut -c1-12)"
+            skopeo inspect --format '{{.Digest}}' "docker://$b"; done; cat $sources) | sha256sum | cut -c1-12)$arch"
           # shellcheck disable=SC2086 # one path per word
-          src="src-$(cat $sources | sha256sum | cut -c1-12)"
+          src="src-$(cat $sources | sha256sum | cut -c1-12)$arch"
           # Each tag's manifest has its own time: the same build by its file.
           files() { skopeo inspect --raw "docker://$image:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
           have="$(files "$key")"
@@ -74,18 +94,17 @@ jobs:
           pinned() {
             skopeo inspect --raw "docker://$1" > manifest.json
             digest="sha256:$(sha256sum < manifest.json | cut -d' ' -f1)"
-            echo "ref=$image@$digest" >> "$GITHUB_OUTPUT"
-            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            echo "ref_$ARCH=$image@$digest" >> "$GITHUB_OUTPUT"
           }
           tags=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            [ -n "$have" ] || tags="pr-$PR"
+            [ -n "$have" ] || tags="pr-$PR$arch"
           elif [ -z "$have" ]; then
-            tags="$key latest"
-          elif [ "$have" != "$(files latest)" ]; then
+            tags="$key latest$arch"
+          elif [ "$have" != "$(files "latest$arch")" ]; then
             # After a revert latest is the build reverted from: the key's manifest again.
             echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:latest"
+            skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:latest$arch"
           fi
           if [ -z "$tags" ]; then
             pinned "$image:$key"
@@ -103,7 +122,7 @@ jobs:
               sudo env "$auth" podman artifact push "$image:$t"
             done
             pinned "$image:${tags%% *}"
-            echo "built=true" >> "$GITHUB_OUTPUT"
+            echo "built_$ARCH=true" >> "$GITHUB_OUTPUT"
           fi
           if [ "$GITHUB_EVENT_NAME" != pull_request ] &&
              [ "$(skopeo inspect --raw "docker://$image:$src" 2>/dev/null | sha256sum)" != "$(sha256sum < manifest.json)" ]; then
@@ -111,9 +130,15 @@ jobs:
             skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:$src"
           fi
 
-      # Oldest first, at most 100 a run.
+  # Oldest first, at most 100 a run; once both builds are pushed, so the two never delete the same version.
+  runtime-prune:
+    needs: runtime
+    if: needs.runtime.outputs.built_amd64 == 'true' || needs.runtime.outputs.built_arm64 == 'true'
+    runs-on: ubuntu-26.04
+    permissions:
+      packages: write
+    steps:
       - name: Prune untagged runtimes
-        if: steps.r.outputs.built == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -131,7 +156,7 @@ jobs:
     needs: runtime
     if: >-
       github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
-      needs.runtime.outputs.built == 'true'
+      needs.runtime.outputs.built_amd64 == 'true'
     name: install (${{ matrix.backend }})
     runs-on: ubuntu-26.04
     permissions:
@@ -147,7 +172,7 @@ jobs:
       - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, converting an install, to a blank USB drive, or from an image store with no network
         env:
           BACKEND: ${{ matrix.backend }}
-          RUNTIME: ${{ needs.runtime.outputs.ref }}
+          RUNTIME: ${{ needs.runtime.outputs.ref_amd64 }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools exfatprogs >/dev/null
@@ -371,7 +396,7 @@ jobs:
   # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:
     if: ${{ !cancelled() }}
-    needs: [changes, runtime, install]
+    needs: [changes, runtime, runtime-prune, install]
     runs-on: ubuntu-26.04
     steps:
       - env:
