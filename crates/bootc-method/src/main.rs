@@ -115,14 +115,15 @@ fn main() {
             println!("{CONTRACT}");
             exit(0)
         }
-        ["install"] => {
+        // The contract first: an installer of another one passes other options.
+        ["install"] => contract().and_then(|_| {
             only(&INSTALL_OPTS);
-            contract().and_then(|_| install(&a))
-        }
-        ["convert", ref image @ ..] if image.len() < 2 => {
+            install(&a)
+        }),
+        ["convert", ref image @ ..] if image.len() < 2 => contract().and_then(|_| {
             only(&CONVERT_OPTS);
-            contract().and_then(|_| convert(&a, image.first().copied(), yes))
-        }
+            convert(&a, image.first().copied(), yes)
+        }),
         [] => usage_error("no command"),
         _ => usage_error(&format!("unknown command: {}", a.words.join(" "))),
     };
