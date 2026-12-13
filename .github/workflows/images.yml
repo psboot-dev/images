@@ -60,6 +60,8 @@ jobs:
           ONLY: ${{ inputs.only }}
           PR: ${{ github.event.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KERNEL_EVENT: ${{ github.event.workflow_run.event }}
+          KERNEL_RUN: ${{ github.event.workflow_run.id }}
         run: |
           # A pull request shares the free plan's 20 runners with the other
           # pull requests whose CI is running now; main takes them all.
@@ -105,11 +107,27 @@ jobs:
           fi
           # A pull request builds the images its files reach: a platform's directory its platform's images, a
           # family's script that family's (by name: build.sh finds the family in the image), an images.json entry
-          # that entry; anything else shared, all. A dispatch on the branch with only=all builds them all.
+          # that entry; anything else shared, all. So does a push to main, from kernel's last successful push or
+          # nightly run there, and with the images on each kernel it pushed. The nightly run, a dispatch and a
+          # dispatch on the branch with only=all build them all.
+          base= files= kernels=()
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            all=false platforms=() families=()
+            base="$BASE_SHA"
             # Both names of a renamed file. Read first, so a failed request fails the job.
             files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
+          elif [ "$KERNEL_EVENT" = push ]; then
+            base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/kernel.yml/runs?branch=main&status=success&per_page=100" \
+              --jq "[.workflow_runs[] | select(.id < $KERNEL_RUN and (.event == \"push\" or .event == \"schedule\"))][0].head_sha // empty")"
+            if [ -n "$base" ]; then
+              git fetch -q --depth=1 origin "$base"
+              files="$(git diff --name-only --no-renames "$base" HEAD)"
+              # shellcheck disable=SC2207 # one flavor per word
+              kernels=($(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$KERNEL_RUN/jobs" --jq '.jobs[] |
+                select(any(.steps[]; .name == "Push" and .conclusion == "success")) | .name | capture("\\((?<f>.*)\\)").f'))
+            fi
+          fi
+          if [ -n "$base" ]; then
+            all=false platforms=() families=()
             while read -r f; do
               case $f in
                 *.md) ;;
@@ -128,16 +146,20 @@ jobs:
             if [ "$all" != true ]; then
               # Entries new or changed in images.json, by platform, name and base (per_release: without the release).
               entries='[to_entries[] | .key as $p | (.value.images[]?, .value.per_release[]?) | . + {platform: $p}]'
-              old="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/.github/images.json?ref=$BASE_SHA" |
+              old="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/.github/images.json?ref=$base" |
                 jq -c "$entries")"
               changed="$(jq -c --argjson old "$old" "$entries"' - $old | map({platform, name, base})' .github/images.json)"
               fam='def fam: if .name == "arch" then "pacman" elif .name == "debian" then "deb"
                 elif (.name | startswith("alt-")) then "alt" else "rpm" end;'
+              # A kernel flavor: an image's kernel, else its platform's (ps5-kernel, asahi-kernel).
               variants="$(jq -c --argjson c "$changed" --args "$fam"'[.[] | select(
                 (.platform | IN($ARGS.positional[0] | split(" ")[])) or (fam | IN($ARGS.positional[1] | split(" ")[])) or
+                (.kernel // .platform | IN($ARGS.positional[2] | split(" ")[])) or
                 (. as $v | any($c[]; .platform == $v.platform and .name == $v.name and
-                  (.base == $v.base or (.base | test(":") | not)))))]' "${platforms[*]}" "${families[*]}" <<<"$variants")"
-              echo "This pull request reaches: platforms ${platforms[*]:-none}, families ${families[*]:-none}, entries $changed"
+                  (.base == $v.base or (.base | test(":") | not)))))]' \
+                "${platforms[*]}" "${families[*]}" "${kernels[*]}" <<<"$variants")"
+              echo "Changes since $base reach: platforms ${platforms[*]:-none}, families ${families[*]:-none}," \
+                "kernels ${kernels[*]:-none}, entries $changed"
             fi
           fi
           reached="$(jq length <<<"$variants")"
@@ -154,8 +176,8 @@ jobs:
             variants="$(jq -c --arg o "$ONLY" "$up"'[.[] | up as $t | select(any((.name, "\(.platform)-\(.name)") |
               (., "\(.):\($t)"); IN($o | split(",") | .[] | gsub(" "; ""))))]' <<<"$variants")"
           fi
-          # A pull request may reach no image; anything else builds at least one.
-          [ "$(jq length <<<"$variants")" -gt 0 ] || { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$reached" = 0 ]; } ||
+          # A pull request or push may reach no image; anything else builds at least one.
+          [ "$(jq length <<<"$variants")" -gt 0 ] || { [ -n "$base" ] && [ "$reached" = 0 ]; } ||
             { echo "::error::no image${ONLY:+ named $ONLY}"; exit 1; }
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
           # The ps5 images' installer runtime (build/ps5/fetch.sh), one for the run: by digest once boot, which runs

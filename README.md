@@ -108,12 +108,14 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   `latest` (main only). By hand: `patches_ref` (another ps5-linux-patches ref), `force`, `platform`, and
   `tag` for an experiment, pushed only as `:<tag>`; with `images`, it then starts the images workflow on
   that kernel.
-- [`images`](.github/workflows/images.yml): after each successful kernel run on main (so daily, even
-  when the kernel did not change), on pull requests (build and check, no push), by hand. Builds every
-  image, checks the kernel pin and the first-user prompt, pushes and signs.
-  A pull request builds only the images its files reach: `build/<platform>/` that platform's,
-  `build/family-<family>.sh` that family's, a new or changed `images.json` entry that entry, anything
-  else shared (`Containerfile`, `build/build.sh`, this workflow) all of them.
+- [`images`](.github/workflows/images.yml): after each successful kernel run on main, on pull requests
+  (build and check, no push), by hand. Builds the images, checks the kernel pin and the first-user prompt,
+  pushes and signs. After the daily kernel run it builds every image; after a push, and on a pull request,
+  only the images its files reach: `build/<platform>/` that platform's, `build/family-<family>.sh` that
+  family's, a new or changed `images.json` entry that entry, anything else shared (`Containerfile`,
+  `build/build.sh`, this workflow) all of them. A push's files are those since kernel's last successful
+  push or daily run on main, and it also builds the images on each kernel the run pushed. The others keep
+  their tags until the daily run.
   By hand, `only` builds some (names or `<platform>-<name>`s, each with an optional `:<base's tag>`),
   `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
   `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), and `psboot_ps5` builds the
