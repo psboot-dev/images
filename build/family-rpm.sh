@@ -44,6 +44,8 @@ ensure_first_user_setup() {
         [ -e /etc/systemd/system/display-manager.service ]; then
         echo "first user: Anaconda initial-setup, GUI first"
         dnf -y install initial-setup-gui-wayland-generic
+        # blivet-gui-runtime's, which the GUI pulls in.
+        var_dirs blivet-gui /var/log/blivet-gui
         systemctl set-default graphical.target
         install_initial_setup_text_fallback
     else
