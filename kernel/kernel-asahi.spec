@@ -5,6 +5,8 @@
 %global __spec_install_post %{nil}
 %global __os_install_post %{nil}
 %global _binary_payload w6T0.zstdio
+# No %changelog: the build date is the packages' date, not a changelog entry's.
+%global source_date_epoch_from_changelog 0
 
 Name:           kernel-asahi
 Version:        %{kversion}
