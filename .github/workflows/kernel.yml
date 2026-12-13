@@ -48,20 +48,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # One per flavor: inputs.platform picks the platform's. Asahi's (kernel/asahi/build.sh, Fedora Asahi Remix's config)
+  # builds on arm64.
   kernel:
     name: kernel (${{ matrix.flavor }})
-    if: inputs.platform != 'asahi'
-    runs-on: ubuntu-26.04
+    runs-on: ${{ matrix.flavor == 'asahi' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: ${{ matrix.flavor == 'asahi' && 330 || 360 }}
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: false
       matrix:
-        flavor: [ps5, ogc]
+        flavor: >-
+          ${{ fromJSON(inputs.platform == 'ps5' && '["ps5", "ogc"]' || inputs.platform == 'asahi' && '["asahi"]' ||
+          '["ps5", "ogc", "asahi"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - name: Tools and disk space
+        if: matrix.flavor == 'asahi'
+        run: |
+          command -v podman >/dev/null && command -v skopeo >/dev/null ||
+            { sudo apt-get update -q && sudo apt-get install -yq podman skopeo; }
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache /usr/local/.ghcup
+          df -h /
+
+      # The image, its refs and hashes, and where the flavor's build.sh works.
       - name: Resolve refs
         id: ref
         env:
@@ -69,6 +82,18 @@ jobs:
           REF: ${{ inputs.patches_ref }}
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
+          hash() { cat "$@" | sha256sum | cut -c1-8; }
+          if [ "$FLAVOR" = asahi ]; then
+            ref="$(cut -d" " -f1 kernel/asahi/linux.rev)"
+            # shellcheck disable=SC2046 # one path per word
+            sources="$(hash $(find kernel/asahi -type f | sort))"
+            # shellcheck disable=SC2046 # one path per word
+            inputs="$(hash $(find kernel/asahi kernel/rpm.sh kernel/deb.sh kernel/package.sh kernel/kernel-asahi.spec kernel/Containerfile -type f | sort))"
+            printf '%s\n' "image=ghcr.io/$owner/asahi-kernel" "tag_ref=$ref" "sources=$sources" "inputs=$inputs" \
+              "release=$GITHUB_RUN_NUMBER" build=kernel/asahi/build.sh work=work/asahi-kernel \
+              staging=work/asahi-kernel/staging arch=arm64 >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           ref="$REF"
           patches_ref=
           if [ -n "$ref" ]; then
@@ -111,9 +136,12 @@ jobs:
           else
             echo "::notice::no $runtime yet: the image's installer takes ps5-install-runtime:latest"
           fi
-          hash() { cat "$@" | sha256sum | cut -c1-8; }
           # shellcheck disable=SC2086 # one path per word
-          { echo "inputs=$(printf %s "$pinned" | hash $files -)"; echo "sources=$(hash $sources)"; } >> "$GITHUB_OUTPUT"
+          inputs="$(printf %s "$pinned" | hash $files -)"
+          # shellcheck disable=SC2086 # one path per word
+          sources="$(hash $sources)"
+          printf '%s\n' "inputs=$inputs" "sources=$sources" "release=$GITHUB_RUN_NUMBER.g$inputs" build=kernel/build.sh \
+            work=work/kernel staging=work/kernel/out/staging arch=amd64 >> "$GITHUB_OUTPUT"
 
       - name: Check for an existing build
         id: exists
@@ -142,7 +170,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
         with:
-          path: work/kernel/ccache
+          path: ${{ steps.ref.outputs.work }}/ccache
           key: ccache-${{ matrix.flavor }}-${{ steps.ref.outputs.tag_ref }}-${{ github.run_id }}
           restore-keys: ccache-${{ matrix.flavor }}-
 
@@ -153,43 +181,57 @@ jobs:
           OGC_TAG: ${{ steps.ref.outputs.ogc_tag }}
           KERNEL_IMAGE: ${{ steps.ref.outputs.image }}
           IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
-          RPM_RELEASE: ${{ github.run_number }}.g${{ steps.ref.outputs.inputs }}
+          RPM_RELEASE: ${{ steps.ref.outputs.release }}
           BUILD: ${{ steps.exists.outputs.compiled == 'true' && steps.exists.outputs.build || '' }}
           RUNTIME: ${{ steps.ref.outputs.runtime }}
+          SCRIPT: ${{ steps.ref.outputs.build }}
+          WORK: ${{ steps.ref.outputs.work }}
+          TREE: ${{ steps.ref.outputs.staging }}
         run: |
           staging=
           if [ -n "$BUILD" ]; then
-            staging="$PWD/work/kernel/out/staging"
+            staging="$PWD/$TREE"
             sudo podman pull -q "$BUILD"
             sudo mkdir -p "$staging"
             sudo cp -a "$(sudo podman image mount "$BUILD")/." "$staging/"
           fi
-          # Rootful, for the push step. sudo-rs drops -E: pass by name.
+          # Rootful, for the push step. sudo-rs drops -E: pass by name. Asahi's build.sh reads no PS5 one.
           sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" OGC_TAG="$OGC_TAG" KERNEL_IMAGE="$KERNEL_IMAGE" \
             IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
             RUNTIME_DIGEST="$RUNTIME" \
-            STAGING="$staging" bash kernel/build.sh work/kernel
+            STAGING="$staging" bash "$SCRIPT" "$WORK"
           sudo chown -R "$(id -u):$(id -g)" work
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: always() && github.ref == 'refs/heads/main' && steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
         with:
-          path: work/kernel/ccache
+          path: ${{ steps.ref.outputs.work }}/ccache
           key: ccache-${{ matrix.flavor }}-${{ steps.ref.outputs.tag_ref }}-${{ github.run_id }}
+
+      # Asahi's also when packaging failed: the next run need not compile again. The PS5's only when build.sh
+      # passed, as it checks the compiled tree's config.
+      - name: Push the compiled tree
+        if: >-
+          always() && steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true' &&
+          (matrix.flavor == 'asahi' && hashFiles('work/asahi-kernel/staging/usr/lib/modules/*/vmlinuz') != '' ||
+           matrix.flavor != 'asahi' && success())
+        env:
+          BUILD: ${{ steps.exists.outputs.build }}
+          TREE: ${{ steps.ref.outputs.staging }}
+          ARCH: ${{ steps.ref.outputs.arch }}
+        run: |
+          sudo podman build -q --platform "linux/$ARCH" -t "$BUILD" -f kernel/Containerfile "$TREE"
+          sudo podman push "$BUILD"
 
       - name: Push
         if: steps.exists.outputs.skip != 'true'
         env:
           IMAGE: ${{ steps.ref.outputs.image }}
           TAG: ${{ steps.exists.outputs.tag }}
-          BUILD: ${{ steps.exists.outputs.compiled != 'true' && steps.exists.outputs.build || '' }}
+          WORK: ${{ steps.ref.outputs.work }}
           EXPERIMENT: ${{ inputs.tag }}
         run: |
-          if [ -n "$BUILD" ]; then
-            sudo podman build -q -t "$BUILD" -f kernel/Containerfile work/kernel/out/staging
-            sudo podman push "$BUILD"
-          fi
-          kver="$(cat work/kernel/VERSION)"
+          kver="$(cat "$WORK/VERSION")"
           tags=("$TAG")
           # latest, which boot and images build on, only from main.
           if [ -z "$EXPERIMENT" ] && [ "$GITHUB_REF" = refs/heads/main ]; then tags+=("$kver" latest); fi
@@ -198,116 +240,9 @@ jobs:
             sudo podman push "$IMAGE:$t"
           done
 
-  # Asahi's kernel with Fedora Asahi Remix's config (kernel/asahi/build.sh), on arm64.
-  asahi:
-    if: inputs.platform != 'ps5'
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 330
-    permissions:
-      contents: read
-      packages: write
-    env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/asahi-kernel
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Tools and disk space
-        run: |
-          command -v podman >/dev/null && command -v skopeo >/dev/null ||
-            { sudo apt-get update -q && sudo apt-get install -yq podman skopeo; }
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache /usr/local/.ghcup
-          df -h /
-
-      - name: Check for an existing build
-        id: exists
-        env:
-          EXPERIMENT: ${{ inputs.tag }}
-          FORCE: ${{ inputs.force }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          IMAGE="${IMAGE,,}"
-          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
-          tag="$(cut -d" " -f1 kernel/asahi/linux.rev)"
-          hash() { cat "$@" | sha256sum | cut -c1-8; }
-          # shellcheck disable=SC2046 # one path per word
-          sources="$(hash $(find kernel/asahi -type f | sort))"
-          inputs="$(hash $(find kernel/asahi kernel/rpm.sh kernel/deb.sh kernel/package.sh kernel/kernel-asahi.spec kernel/Containerfile -type f | sort))"
-          build="$IMAGE-build:$tag-$sources"
-          echo "tag=${EXPERIMENT:-$tag-$inputs}" >> "$GITHUB_OUTPUT"
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "ccache=ccache-asahi-$tag" >> "$GITHUB_OUTPUT"
-          echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          [ "$FORCE" != true ] || exit 0
-          have="$(sudo skopeo inspect --raw "docker://$IMAGE:$tag-$inputs" 2>/dev/null || true)"
-          if [ -z "$EXPERIMENT" ] && [ -n "$have" ] && { [ "$GITHUB_REF" != refs/heads/main ] ||
-             [ "$have" = "$(sudo skopeo inspect --raw "docker://$IMAGE:latest" 2>/dev/null)" ]; }; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          elif sudo skopeo inspect --raw "docker://$build" >/dev/null 2>&1; then
-            echo "compiled=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Saved from main only.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
-        with:
-          path: work/asahi-kernel/ccache
-          key: ${{ steps.exists.outputs.ccache }}-${{ github.run_id }}
-          restore-keys: ccache-asahi-
-
-      - name: Build
-        if: steps.exists.outputs.skip != 'true'
-        env:
-          IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
-          RPM_RELEASE: ${{ github.run_number }}
-          BUILD: ${{ steps.exists.outputs.compiled == 'true' && steps.exists.outputs.build || '' }}
-          KERNEL_IMAGE: ${{ steps.exists.outputs.image }}
-        run: |
-          staging=
-          if [ -n "$BUILD" ]; then
-            staging="$PWD/work/asahi-kernel/staging"
-            sudo podman pull -q "$BUILD"
-            sudo mkdir -p "$staging"
-            sudo cp -a "$(sudo podman image mount "$BUILD")/." "$staging/"
-          fi
-          sudo env "PATH=$PATH" KERNEL_IMAGE="$KERNEL_IMAGE" IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" \
-            STAGING="$staging" bash kernel/asahi/build.sh work/asahi-kernel
-          sudo chown -R "$(id -u):$(id -g)" work
-
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        if: always() && github.ref == 'refs/heads/main' && steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true'
-        with:
-          path: work/asahi-kernel/ccache
-          key: ${{ steps.exists.outputs.ccache }}-${{ github.run_id }}
-
-      # Also when packaging failed: the next run need not compile again.
-      - name: Push the compiled tree
-        if: >-
-          always() && steps.exists.outputs.skip != 'true' && steps.exists.outputs.compiled != 'true' &&
-          hashFiles('work/asahi-kernel/staging/usr/lib/modules/*/vmlinuz') != ''
-        env:
-          BUILD: ${{ steps.exists.outputs.build }}
-        run: |
-          sudo podman build -q --platform linux/arm64 -t "$BUILD" -f kernel/Containerfile work/asahi-kernel/staging
-          sudo podman push "$BUILD"
-
-      - name: Push
-        if: steps.exists.outputs.skip != 'true'
-        env:
-          IMAGE: ${{ steps.exists.outputs.image }}
-          TAG: ${{ steps.exists.outputs.tag }}
-          EXPERIMENT: ${{ inputs.tag }}
-        run: |
-          kver="$(cat work/asahi-kernel/VERSION)"
-          tags=("$TAG")
-          if [ -z "$EXPERIMENT" ] && [ "$GITHUB_REF" = refs/heads/main ]; then tags+=("$kver" latest); fi
-          for t in "${tags[@]}"; do
-            sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
-            sudo podman push "$IMAGE:$t"
-          done
-
   # The images of an experiment: on main, boot and images follow by workflow_run.
   experiment:
-    needs: [kernel, asahi]
+    needs: kernel
     if: ${{ !failure() && !cancelled() && inputs.tag != '' && inputs.images != '' }}
     runs-on: ubuntu-26.04
     permissions:
