@@ -1,8 +1,9 @@
 name: boot
 
 # ps5-install-runtime (where an installer runs crates/bootc-method), for amd64 and arm64, and bootc installs through
-# it with psboot-ps5's ps5-install and the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at the commit
-# build/ps5/psboot-ps5.rev pins. The boot files are psboot-ps5's, from its psboot-ps5:<commit>.
+# it: the PS5's with psboot-ps5's ps5-install and the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at
+# the commit build/ps5/psboot-ps5.rev pins (the boot files are psboot-ps5's, from its psboot-ps5:<commit>); an asahi
+# image's with the arm64 runtime's method (tests/asahi-install-test.sh).
 
 on:
   push:
@@ -10,6 +11,7 @@ on:
     # crates/ and Cargo.*: after kernel, as images, whose ps5 images name the runtime.
     paths:
       - "tests/bootc-test.sh"
+      - "tests/asahi-install-test.sh"
       - ".github/workflows/boot.yml"
   # Every pull request, so boot-ok can be a required check; changes skips the rest.
   pull_request:
@@ -33,7 +35,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|.github/workflows/boot.yml
+      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|.github/workflows/boot.yml
 
   # Tagged by its sources and base image, and src-<its sources> for images.yml; the arm64 build's tags end in -arm64
   # (latest-arm64), so latest stays the PS5's. One manifest per architecture, no index: a catalog's list names its
@@ -393,10 +395,31 @@ jobs:
           sudo env PSBOOT_INSTALL_RUNTIME="$RUNTIME" PSBOOT_PS5_TESTS="$tests" \
             bash tests/bootc-test.sh work/psboot-ps5-test/ps5-install "$BACKEND" "$image"
 
+  # An asahi image installed through the arm64 runtime's method onto a stand-in for a Mac's disk, as psboot's installer
+  # installs it there: ext4 on ostree, no ESP. The smallest asahi image, main's.
+  install-asahi:
+    needs: runtime
+    if: >-
+      github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
+      needs.runtime.outputs.built_arm64 == 'true'
+    name: install (asahi)
+    runs-on: ubuntu-26.04-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: bootc install of an asahi image from the arm64 runtime, beside a Mac's partitions
+        env:
+          RUNTIME: ${{ needs.runtime.outputs.ref_arm64 }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq podman dosfstools e2fsprogs zstd >/dev/null
+          sudo bash tests/asahi-install-test.sh "$RUNTIME" "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/asahi-almalinux-base:10"
+
   # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:
     if: ${{ !cancelled() }}
-    needs: [changes, runtime, runtime-prune, install]
+    needs: [changes, runtime, runtime-prune, install, install-asahi]
     runs-on: ubuntu-26.04
     steps:
       - env:

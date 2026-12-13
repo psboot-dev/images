@@ -127,7 +127,9 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
   for amd64 and on an arm64 runner for arm64 (its tags end in `-arm64`: `latest-arm64`; one manifest per
   architecture, no index), and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
-  ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting).
+  ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting); on an arm64 runner it installs
+  `asahi-almalinux-base:10` with the arm64 runtime's method onto a loop disk standing in for a Mac's
+  ([`tests/asahi-install-test.sh`](tests/asahi-install-test.sh)).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
   package family, `cargo test`, and that `build/ps5/psboot-ps5.rev`
   pins a commit with `psboot-ps5` and its `test-<commit>` on ghcr.io.
@@ -215,13 +217,20 @@ desktop installed on the image, which has no Mesa, gets it. `update-m1n1` is set
 runs it on an upgrade: after one that changed the kernel or that commit, run `sudo update-m1n1` and
 reboot.
 
+psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
+list's `runtime` (the arm64 build) and its method, as on the PS5 but on bootc's ostree backend alone and with no
+ESP: psboot's ESP is never given to the method, which would format it. The root's boot entry is in its own
+`/boot`, with `root=LABEL=<label>` and the image's kernel arguments, and psboot boots it from there; the method
+refuses composefs without an ESP. Until that installer is published, an `asahi` image reaches a Mac by
+`bootc switch` from Fedora Asahi Remix.
+
 These images are unofficial: they are not made, supported or endorsed by Asahi Linux, Fedora Asahi Remix,
 Debian or Universal Blue. Report problems here, not to them.
 
 ## Not done yet
 
 - PS5: only tested on a PS5 Slim; untested on a PS5 Pro.
-- Apple Silicon: untested, no installer yet.
+- Apple Silicon: untested on hardware; psboot's installer for it is not published yet.
 - AlmaLinux: untested on hardware.
 - bootcrew's Debian and Ubuntu bases.
 - Checking image signatures: the images carry no policy for them.
