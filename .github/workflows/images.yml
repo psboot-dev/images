@@ -446,7 +446,9 @@ jobs:
           versions="users/$GITHUB_REPOSITORY_OWNER/packages/container/$PACKAGE/versions"
           untagged="$(gh api --paginate "$versions?per_page=100" \
             --jq '.[] | select((.metadata.container.tags // []) == []) | "\(.created_at) \(.id)"')"
-          for id in $(sort -k1,1 -k2,2n <<<"$untagged" | head -n -2 | head -n 100 | cut -d' ' -f2); do
+          ids="$(sort -k1,1 -k2,2n <<<"$untagged" | head -n -2 | head -n 100 | cut -d' ' -f2)"
+          echo "$PACKAGE: $(wc -w <<<"$ids") of $(grep -c . <<<"$untagged" || :) untagged versions go"
+          for id in $ids; do
             gh api -X DELETE "$versions/$id" --silent
           done
 
