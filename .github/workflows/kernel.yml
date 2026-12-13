@@ -1,7 +1,8 @@
 name: kernel
 
 # ps5-kernel(-ogc) and asahi-kernel, compiled only when their "sources" hashes change. Daily runs pick up a new
-# Bazzite (OGC) kernel.
+# Bazzite (OGC) kernel. The PS5's source is psboot-ps5's kernel/ at build/ps5/psboot-ps5.rev: a bump of that pin
+# compiles only when it changes kernel/source.sh, the pins or the patches there.
 
 on:
   schedule:
@@ -22,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       patches_ref:
-        description: ps5-linux-patches ref (empty = kernel/ps5-linux-patches.rev)
+        description: ps5-linux-patches ref (empty = psboot-ps5's kernel/ps5-linux-patches.rev)
         required: false
       force:
         description: rebuild even if the image for this ref exists
@@ -94,21 +95,27 @@ jobs:
               staging=work/asahi-kernel/staging arch=arm64 >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # psboot-ps5's kernel/, which Build takes as PSBOOT_PS5.
+          k="$(kernel/psboot-ps5.sh work)"
+          echo "psboot_ps5=$(dirname "$k")" >> "$GITHUB_OUTPUT"
           ref="$REF"
           patches_ref=
           if [ -n "$ref" ]; then
             # A branch or tag as the commit it names now: a build of it is not reused once it moves.
-            repo="$(sed -nE 's/^PATCHES_REPO="\$\{PATCHES_REPO:-([^}]+)\}"$/\1/p' kernel/build.sh)"
+            repo="$(sed -nE 's/^PATCHES_REPO="\$\{PATCHES_REPO:-([^}]+)\}"$/\1/p' "$k/source.sh")"
             sha="$(git ls-remote "$repo" "refs/heads/$ref" "refs/tags/$ref" "refs/tags/$ref^{}" | tail -n 1 | cut -f1)"
             ref="${sha:-$ref}"
             patches_ref="$ref"
           else
-            ref="$(cut -d" " -f1 kernel/ps5-linux-patches.rev)"
+            ref="$(cut -d" " -f1 "$k/ps5-linux-patches.rev")"
           fi
           [ -n "$ref" ]
           echo "patches_ref=$patches_ref" >> "$GITHUB_OUTPUT"
+          # What makes the source there; psboot's own build.sh and psboot.config are not the OS kernel's.
+          upstream="$(find "$k/source.sh" "$k"/*.rev "$k/patches" -type f | sort)"
           files="$(find kernel -type f | grep -v -e '^kernel/asahi/' -e '^kernel/kernel-asahi.spec$' | sort)"
-          sources="$(find kernel/patches kernel/bootc.config kernel/build.sh kernel/*.rev -type f | sort)"
+          files+=$'\n'"$upstream"
+          sources="$(find kernel/bootc.config kernel/build.sh -type f | sort)"$'\n'"$upstream"
           if [ "$FLAVOR" = ogc ]; then
             # 7.3.5-ogc3.1.fc45.x86_64 -> v7.3.5-ogc3
             bazzite="$(jq -r 'first(.ps5.images[] | select(.kernel == "ogc") | .base)' .github/images.json)"
@@ -167,6 +174,7 @@ jobs:
         if: steps.exists.outputs.skip != 'true'
         env:
           PATCHES_REF: ${{ steps.ref.outputs.patches_ref }}
+          PSBOOT_PS5: ${{ steps.ref.outputs.psboot_ps5 }}
           OGC_TAG: ${{ steps.ref.outputs.ogc_tag }}
           KERNEL_IMAGE: ${{ steps.ref.outputs.image }}
           IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
@@ -184,8 +192,9 @@ jobs:
             sudo cp -a "$(sudo podman image mount "$BUILD")/." "$staging/"
           fi
           # Rootful, for the push step. sudo-rs drops -E: pass by name. Asahi's build.sh reads no PS5 one.
-          sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" OGC_TAG="$OGC_TAG" KERNEL_IMAGE="$KERNEL_IMAGE" \
-            IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" STAGING="$staging" bash "$SCRIPT" "$WORK"
+          sudo env "PATH=$PATH" PATCHES_REF="$PATCHES_REF" PSBOOT_PS5="$PSBOOT_PS5" OGC_TAG="$OGC_TAG" \
+            KERNEL_IMAGE="$KERNEL_IMAGE" IMAGE_SOURCE="$IMAGE_SOURCE" RPM_RELEASE="$RPM_RELEASE" STAGING="$staging" \
+            bash "$SCRIPT" "$WORK"
           sudo chown -R "$(id -u):$(id -g)" work
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

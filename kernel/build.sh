@@ -1,58 +1,21 @@
 #!/bin/bash
-# The PS5 kernel as RPMs (Fedora and ALT), a pacman package and a .deb in an OCI image. OGC_TAG: on
-# Bazzite's OGC kernel.
+# The PS5 kernel as RPMs (Fedora and ALT), a pacman package and a .deb in an OCI image: the PS5 kernel source
+# from psboot-ps5's kernel/source.sh (kernel/psboot-ps5.sh; PSBOOT_PS5=<checkout> for a local one) with
+# kernel/bootc.config. OGC_TAG: on Bazzite's OGC kernel. STAGING=<dir>: a compiled tree, only packaged.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(dirname "$HERE")"
 W="$(mkdir -p "${1:-$ROOT/work/kernel}" && cd "${1:-$ROOT/work/kernel}" && pwd)"
 
-UPSTREAM_REPO="${UPSTREAM_REPO:-https://github.com/ps5-linux/ps5-linux-image.git}"
-# A commit, bumped by hand with ps5-linux-patches.rev: the kernel-builder, and the patches tag its build_image.sh names.
-UPSTREAM_REF="${UPSTREAM_REF:-b2c8533273b28a340125376575710fbd3a95e120}"
-PATCHES_REPO="${PATCHES_REPO:-https://github.com/ps5-linux/ps5-linux-patches.git}"
-read -r PATCHES_TAG _ < "$HERE/ps5-linux-patches.rev"
-LINUX_REPO="${LINUX_REPO:-https://github.com/gregkh/linux.git}"
 KERNEL_IMAGE="${KERNEL_IMAGE:-localhost/ps5-kernel}"
 PODMAN="${PODMAN:-podman}"
 
-fetch() { # <url> <ref> <dir>
-    rm -rf "$3"
-    git init -q "$3"
-    git -C "$3" fetch -q --depth 1 "$1" "$2"
-    git -C "$3" -c advice.detachedHead=false checkout -q FETCH_HEAD
-}
-# clone_rev <url> <rev file> <dir>: the file's tag ("<tag> <commit>"), checked against the commit next to it.
-clone_rev() {
-    local tag commit
-    read -r tag commit < "$2"
-    rm -rf "$3"
-    git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$1" "$3"
-    [ "$(git -C "$3" rev-parse HEAD)" = "$commit" ] || { echo "$1 $tag is not $commit" >&2; exit 1; }
-}
+K="$("$HERE/psboot-ps5.sh" "$W")"
+read -r PATCHES_TAG _ < "$K/ps5-linux-patches.rev"
 
 if [ -z "${STAGING:-}" ]; then
-    echo "=== ps5-linux-image $UPSTREAM_REF ==="
-    fetch "$UPSTREAM_REPO" "$UPSTREAM_REF" "$W/ps5-linux-image"
-    echo "=== ps5-linux-patches ${PATCHES_REF:-$PATCHES_TAG} ==="
-    if [ -n "${PATCHES_REF:-}" ]; then
-        fetch "$PATCHES_REPO" "$PATCHES_REF" "$W/patches"
-    else
-        upstream="$(sed -nE 's/^PATCHES_REF="([^"]+)".*/\1/p' "$W/ps5-linux-image/build_image.sh")"
-        [ "$upstream" = "$PATCHES_TAG" ] ||
-            { echo "ps5-linux-image $UPSTREAM_REF builds $upstream, ps5-linux-patches.rev is $PATCHES_TAG" >&2; exit 1; }
-        clone_rev "$PATCHES_REPO" "$HERE/ps5-linux-patches.rev" "$W/patches"
-    fi
-    read -r LINUX_TAG _ < "$HERE/linux.rev"
-    want="v$(sed -nE 's/^# Linux\/[^ ]+ ([0-9]+\.[0-9]+(\.[0-9]+)?) .*/\1/p' "$W/patches/.config" | head -1)"
-    [ "$want" = "$LINUX_TAG" ] || { echo "the patches are for linux $want, linux.rev is $LINUX_TAG" >&2; exit 1; }
-
-    echo "=== linux $LINUX_TAG ==="
-    clone_rev "$LINUX_REPO" "$HERE/linux.rev" "$W/linux"
-    for p in "$W"/patches/*.patch "$HERE"/patches/*.patch; do
-        echo "applying $(basename "$p")"
-        git -C "$W/linux" apply --exclude=Makefile "$p"
-    done
+    bash "$K/source.sh" "$W"
     fragments=("$HERE/bootc.config")
     if [ -n "${OGC_TAG:-}" ]; then
         echo "=== merge into $OGC_TAG ==="
@@ -62,7 +25,6 @@ if [ -z "${STAGING:-}" ]; then
           echo "CONFIG_LOCALVERSION=\"-${OGC_TAG##*-}.ps5\""; } > "$W/ogc.config"
         fragments+=("$W/ogc.config")
     fi
-    cp "$W/patches/.config" "$W/linux/.config"
     (cd "$W/linux" && scripts/kconfig/merge_config.sh -m .config "${fragments[@]}")
 
     echo "=== compile ==="

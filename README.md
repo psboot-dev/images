@@ -60,12 +60,13 @@ the display manager, on Arch, Debian and ALT's Onyx.
 
 | Image | Source and pins |
 |---|---|
-| `ps5-kernel` | [`kernel/build.sh`](kernel/build.sh): Linux stable at [`kernel/linux.rev`](kernel/linux.rev), ps5-linux-patches at [`kernel/ps5-linux-patches.rev`](kernel/ps5-linux-patches.rev), [`kernel/patches/`](kernel/patches) and [`kernel/bootc.config`](kernel/bootc.config), compiled with ps5-linux-image's kernel-builder at `UPSTREAM_REF` in `kernel/build.sh` |
+| `ps5-kernel` | [`kernel/build.sh`](kernel/build.sh): the PS5 kernel source of psboot-ps5 at [`build/ps5/psboot-ps5.rev`](build/ps5/psboot-ps5.rev) (its `kernel/source.sh`: Linux stable and ps5-linux-patches at the pins in its `kernel/*.rev`, with its `kernel/patches`) and [`kernel/bootc.config`](kernel/bootc.config), compiled with ps5-linux-image's kernel-builder at its `kernel/ps5-linux-image.rev` |
 | `ps5-kernel-ogc` | the same merged into the OGC tag of the Bazzite base's kernel ([`kernel/ogc/`](kernel/ogc)), for the entries with `"kernel": "ogc"` |
 | `asahi-kernel` | [`kernel/asahi/build.sh`](kernel/asahi/build.sh): Asahi's Linux at [`kernel/asahi/linux.rev`](kernel/asahi/linux.rev), Fedora Asahi Remix's config at `CONFIG_REF` in that script, with [`kernel/asahi/asahi.config`](kernel/asahi/asahi.config) |
 
-Each kernel `.rev` file is a tag and its commit; the build fails when the tag has moved. These pins are
-bumped by hand. The ps5 kernel image also carries ps5-linux-image's helpers, in the `ps5-platform` package;
+Each kernel `.rev` file is a tag and its commit (ps5-linux-image's a commit only); the build fails when the tag
+has moved. These pins are bumped by hand, the PS5's in psboot-ps5. The ps5 kernel image also carries
+ps5-linux-image's helpers, in the `ps5-platform` package;
 psboot-ps5's files come with the image build ([PlayStation 5](#playstation-5)).
 
 ### A new platform
@@ -135,7 +136,7 @@ psboot-ps5's payload reads the `ps5` entry and installs a disk image by its dige
 On x86_64 Linux with root podman:
 
 ```sh
-sudo bash kernel/build.sh                 # OGC_TAG=<tag> for Bazzite's
+sudo bash kernel/build.sh                 # OGC_TAG=<tag> for Bazzite's, PSBOOT_PS5=<dir> for a local psboot-ps5
 sudo bash build/ps5/fetch.sh              # PS5BOOT=<ref> for another ps5boot
 sudo podman build --build-arg BASE_IMAGE=ghcr.io/ublue-os/bazzite:stable \
     --build-arg KERNEL_IMAGE=localhost/ps5-kernel:latest -t ps5-bazzite .
