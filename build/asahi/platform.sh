@@ -8,6 +8,7 @@ PLATFORM_FAMILIES=(rpm deb)
 
 # CentOS Hyperscale SIG's Asahi packages for EL (CentOS Stream, AlmaLinux), for the build only.
 el_asahi_repo() {
+    rpm -q epel-release >/dev/null 2>&1 || dnf -y install epel-release
     cat > /etc/yum.repos.d/hyperscale-asahi.repo <<EOF
 [hyperscale-asahi]
 name=CentOS Hyperscale Asahi
@@ -16,7 +17,6 @@ gpgcheck=1
 gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-SIG-HyperScale
 includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery update-m1n1 m1n1
 EOF
-    rpm -q epel-release >/dev/null 2>&1 || dnf -y install epel-release
 }
 
 # psboot_asahi_boot <dir>: psboot-asahi's update-m1n1/ files at psboot-asahi.rev's commit there (ghcr.io/<owner>/asahiboot,
@@ -54,7 +54,8 @@ rpm_packages() {
     [ "${ID:-}" = fedora ] || el_asahi_repo
     # dracut-asahi: the ESP's firmware (Wi-Fi, Bluetooth, trackpad; the Asahi installer put it there) in the
     # initramfs. speakersafetyd: the kernel keeps the speakers quiet without it.
-    dnf -y install dracut-asahi speakersafetyd
+    dnf -y install dracut-asahi speakersafetyd || { echo "no dracut-asahi or speakersafetyd for ${ID:-} ${VERSION_ID:-}" \
+        "(EL: EPEL, Hyperscale's packages-asahi for ${VERSION_ID%%.*}-stream)" >&2; exit 1; }
     # Audio DSP profiles, Touch Bar, charge limit.
     for p in asahi-audio tiny-dfr asahi-battery; do
         dnf -y install "$p" || echo "::warning::$p does not install on ${ID:-} ${VERSION_ID:-}"
