@@ -296,12 +296,15 @@ jobs:
           # The stock kernel must be refused. By NEVRA: kernel-ps5-core
           # provides "kernel-core". --assumeno always fails, so read why.
           out="$(sudo podman run --rm "$IMAGE:latest" bash -c '
+            # A mirror that gives under 50 kB/s for 15 s is left for the next one: dnf waits 30 s under 1 kB/s
+            # before that, and one slow mirror made this step take minutes.
+            fast="--setopt=timeout=15 --setopt=minrate=50000"
             # dnf4 ends each --qf line with a newline, dnf5 does not.
-            nevra="$(dnf -q repoquery --available --latest-limit=1 \
+            nevra="$(dnf -q $fast repoquery --available --latest-limit=1 \
               --qf "%{name}-%{evr}.%{arch} " kernel-core | tr -s " " "\n" | grep "^kernel-core-" | head -n 1)"
             if [ -z "$nevra" ]; then echo "no stock kernel-core in the enabled repos"; exit 0; fi
             echo "stock kernel: $nevra"
-            dnf --assumeno install "$nevra"' 2>&1 || true)"
+            dnf $fast --assumeno install "$nevra"' 2>&1 || true)"
           echo "$out"
           echo "$out" | grep -q -e "$PLATFORM-platform.*conflicts" -e '^no stock kernel-core in the enabled repos$'
 
