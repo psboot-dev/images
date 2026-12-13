@@ -47,17 +47,6 @@ kver() {
     kernel_files | sed -n 's#^/usr/lib/modules/\([^/]*\)/vmlinuz$#\1#p'
 }
 
-# bootc copies the image's /var into a deployment on install only: tmpfiles.d makes the directories a package
-# installed here keeps there, in a deployment that was installed before it. <name> <directory>...
-var_dirs() {
-    local d conf="/usr/lib/tmpfiles.d/psboot-$1.conf"
-    for d in "${@:2}"; do
-        [ ! -d "$d" ] || grep -qsE "^[^#[:space:]]+[[:space:]]+$d([[:space:]]|\$)" /usr/lib/tmpfiles.d/*.conf ||
-            stat -c 'd %n %04a %U %G - -' "$d"
-    done > "$conf"
-    if [ -s "$conf" ]; then cat "$conf"; else rm "$conf"; fi
-}
-
 # The base's own lint warnings, to tell them from the image's in the log; a base that fails it or lacks bootc is
 # built all the same. /run and /tmp are tmpfs here, so nonempty-run-tmp shows only in the image's.
 base_lint() {
@@ -81,6 +70,9 @@ quirks() {
     done
 }
 
+# shellcheck source=build/added.sh
+. /ctx/added.sh
+
 # Families whose bases can lack podman override this.
 install_podman() { :; }
 
@@ -95,6 +87,7 @@ install_podman() { :; }
     { echo "no $PLATFORM kernel packages for $FAMILY bases" >&2; exit 1; }
 
 base_lint
+added_record / /tmp/base
 quirks before
 # ostree needs exactly one kernel in /usr/lib/modules.
 install_kernel
@@ -156,5 +149,6 @@ for c in bootc ostree dracut; do
 done
 bootc --version
 clean_package_manager
-# What ldconfig's triggers left; bootc lint wants /var empty.
+# What ldconfig's triggers left, which the base may have had too; bootc lint wants /var empty.
 rm -f /var/cache/ldconfig/aux-cache
+added_var / /tmp/base

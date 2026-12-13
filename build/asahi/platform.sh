@@ -111,7 +111,6 @@ platform_setup() {
     . /etc/os-release
     "${FAMILY}_packages"
     systemctl enable speakersafetyd.service
-    var_dirs speakersafetyd /var/lib/speakersafetyd /var/lib/speakersafetyd/blackbox
     # dracut-asahi mounts the firmware here.
     mkdir -p /usr/lib/firmware/vendor
     # Debian with no Mesa: deb_mesa checked that apt's has the driver.
