@@ -1,6 +1,6 @@
 //! `install`: the file systems, then `bootc install to-filesystem`; bootc's backends and the file systems a root
 //! can have.
-use crate::sys::{Res, live_env, log, ok, platform, run};
+use crate::sys::{Res, live_env, log, ok, platform, probe, run};
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
@@ -78,7 +78,6 @@ pub struct Install<'a> {
     pub esp: Option<&'a str>,
     pub fs: &'static Filesystem,
     pub backend: Backend,
-    pub label: &'a str,
     /// More for bootc install.
     pub args: &'a [String],
 }
@@ -154,7 +153,7 @@ pub fn deploy(i: &Install) -> Res {
     log(&format!("bootc install to-filesystem {how} onto {}", i.part));
     let (source, target_ref) =
         (format!("--source-imgref={}", source_imgref(i)), format!("--target-imgref={}", i.image));
-    let spec = format!("--root-mount-spec=LABEL={}", i.label);
+    let spec = root_mount_spec(&probe(i.part)?.1);
     let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--skip-fetch-check"];
     args.extend(backend_args(i.backend));
     args.extend(i.fs.kargs.iter().flat_map(|k| ["--karg", k]));
@@ -162,6 +161,13 @@ pub fn deploy(i: &Install) -> Res {
     args.push(TARGET);
     // An SELinux host where bootc still cannot enter install_t: permissive while it installs.
     live_env("bootc", &args, &[("BOOTC_SETENFORCE0_FALLBACK", "1")])
+}
+
+/// root= in every entry bootc writes: the file system's UUID, which needs no partition table udev can read. Named
+/// rather than left to bootc's default (the UUID findmnt finds): an image's install config would win over that, and
+/// newer bootc writes no root= at all for systemd-boot (discoverable partitions).
+fn root_mount_spec(uuid: &str) -> String {
+    format!("--root-mount-spec=UUID={uuid}")
 }
 
 /// bootc's source, in containers-image's syntax: the registry's image, or the OCI image layout's only image.
@@ -268,12 +274,17 @@ mod tests {
             esp: None,
             fs: &EXT4,
             backend: Backend::Ostree,
-            label: "l",
             args: &[],
         };
         assert_eq!(source_imgref(&i), "registry:ghcr.io/a/ps5-b:stable");
         i.source = Some("/run/s");
         assert_eq!(source_imgref(&i), "oci:/run/s");
+    }
+
+    #[test]
+    fn root_mount_specs() {
+        let uuid = "2a527c94-8e2c-4bb8-b908-4523641de005";
+        assert_eq!(root_mount_spec(uuid), format!("--root-mount-spec=UUID={uuid}"));
     }
 
     #[test]

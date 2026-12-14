@@ -258,8 +258,6 @@ fn var_of(root: &Path, dep: &Path, b: Backend) -> PathBuf {
 pub struct Drive {
     pub root: String,
     pub esp: String,
-    /// The root's label where its file system has none.
-    pub label: String,
     /// The ESP holds nothing to keep: a composefs install makes its file system.
     pub format_esp: bool,
     /// There is no ESP yet: the root shrinks to this many sectors for the one the platform makes after it.
@@ -366,9 +364,8 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     let root = d.root.as_str();
     // Not the running system's: nothing on it may be mounted.
     unused(root)?;
-    let (kind, label) = probe(root)?;
+    let (kind, _) = probe(root)?;
     let fs_now = Filesystem::named(&kind)?;
-    let label = if label.is_empty() { d.label.clone() } else { label };
     let (backend_now, half) = backend_of(root)?;
     let mut saved = false;
     with_mounted_as(root, &["-o", "ro"], |m| {
@@ -446,7 +443,8 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     match p.fs {
         Some(FsStep::ToBtrfs) => {
             log(&format!("converting {root} to btrfs; ext4's copy stays in {SAVED} until --finish"));
-            live("btrfs-convert", &["-L", root])?;
+            // ext4's label and UUID: the entries that stay name the root by them.
+            live("btrfs-convert", &["-L", "--uuid", "copy", root])?;
         }
         Some(FsStep::BackToExt4) => {
             log(&format!("putting back {root}'s ext4 from {SAVED}"));
@@ -465,7 +463,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         live("tune2fs", &["-O", "verity", root])?;
     }
     let source = w.source.as_deref();
-    let b = Beside { image: &image, source, root, esp: &d.esp, fs, label: &label, from: backend_now, to };
+    let b = Beside { image: &image, source, root, esp: &d.esp, fs, from: backend_now, to };
     beside(&b, d.format_esp)?;
     if to == Backend::Composefs && !d.format_esp {
         // bootctl put systemd-boot on an ESP that is the platform's loader's too: the new install's tree, for it.
@@ -484,7 +482,6 @@ struct Beside<'a> {
     root: &'a str,
     esp: &'a str,
     fs: &'static Filesystem,
-    label: &'a str,
     from: Backend,
     to: Backend,
 }
@@ -527,7 +524,6 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             esp: Some(b.esp),
             fs: b.fs,
             backend: b.to,
-            label: b.label,
             args: &[],
         };
         let d = bootc::deploy(&i);

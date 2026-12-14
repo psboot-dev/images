@@ -67,13 +67,21 @@ pub fn unused(dev: &str) -> Res {
     })
 }
 
-/// dev's file system and its label, as blkid finds them.
+/// dev's file system and its UUID, as blkid finds them on the device itself.
 pub fn probe(dev: &str) -> Res<(String, String)> {
     let o = Command::new("blkid").args(["-p", "-o", "export", dev]).output().map_err(|e| format!("blkid: {e}"))?;
-    let text = String::from_utf8_lossy(&o.stdout);
+    parse_probe(dev, &String::from_utf8_lossy(&o.stdout))
+}
+
+/// `blkid -o export`'s TYPE and UUID: the file system's, not btrfs's UUID_SUB (the device's) or the partition's.
+fn parse_probe(dev: &str, text: &str) -> Res<(String, String)> {
     let tag = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(String::from);
     let kind = tag("TYPE").ok_or_else(|| format!("{dev}: no file system"))?;
-    Ok((kind, tag("LABEL").unwrap_or_default()))
+    // It goes into root= on the kernel's command line.
+    match tag("UUID") {
+        Some(u) if !u.is_empty() && u.chars().all(|c| c.is_ascii_hexdigit() || c == '-') => Ok((kind, u)),
+        _ => Err(format!("{dev}: its {kind} has no UUID")),
+    }
 }
 
 /// Runs f with dev mounted on a new directory in /run.
@@ -102,5 +110,24 @@ pub fn platform(step: &[&str]) -> Res {
     match std::env::var("METHOD_PLATFORM") {
         Ok(p) if !p.is_empty() => live(&p, step),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn probes() {
+        let ext4 = "DEVNAME=/dev/p\nLABEL=ps5root\nUUID=2a527c94-8e2c-4bb8-b908-4523641de005\nVERSION=1.0\nTYPE=ext4\n";
+        assert_eq!(parse_probe("/dev/p", ext4), Ok(("ext4".into(), "2a527c94-8e2c-4bb8-b908-4523641de005".into())));
+        // btrfs's device UUID first, and the partition's tags: the file system's UUID is the one.
+        let btrfs = "DEVNAME=/dev/p\nUUID_SUB=11111111-2222-3333-4444-555555555555\nLABEL=r\n\
+                     UUID=0f0e0d0c-0b0a-0908-0706-050403020100\nTYPE=btrfs\nPART_ENTRY_UUID=aaaaaaaa-0000-0000-0000-0\n";
+        assert_eq!(parse_probe("/dev/p", btrfs), Ok(("btrfs".into(), "0f0e0d0c-0b0a-0908-0706-050403020100".into())));
+        assert_eq!(parse_probe("/dev/p", "DEVNAME=/dev/p\n"), Err("/dev/p: no file system".into()));
+        for bad in ["TYPE=xfs\n", "TYPE=xfs\nUUID=\n", "TYPE=xfs\nUUID=a b\n", "TYPE=xfs\nUUID_SUB=ab\n"] {
+            assert_eq!(parse_probe("/dev/p", bad), Err("/dev/p: its xfs has no UUID".into()));
+        }
     }
 }

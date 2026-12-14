@@ -155,11 +155,12 @@ fn convert(a: &Args, image: Option<&str>, yes: bool) -> Res {
     let d = Drive {
         root: a.need("root")?.into(),
         esp: a.need("esp")?.into(),
-        label: a.need("label")?.into(),
         format_esp: a.has("--format-esp"),
         shrink_for_esp: shrink_for_esp.transpose()?,
         again: std::env::var("METHOD_COMMAND").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| "convert".into()),
     };
+    // The root's label, which the contract names; bootc names the root by its UUID.
+    a.need("label")?;
     if a.has("--rollback") {
         return convert::rollback(&d, yes);
     }
@@ -180,16 +181,18 @@ fn source(a: &Args) -> Res<Option<&str>> {
 }
 
 fn install(a: &Args) -> Res {
-    bootc::install(&Install {
+    let i = Install {
         image: a.need("image")?,
         source: source(a)?,
         part: a.need("part")?,
         esp: a.opt("esp"),
         fs: Filesystem::named(a.need("filesystem")?)?,
         backend: a.need("backend")?.parse()?,
-        label: a.need("label")?,
         args: &a.rest,
-    })
+    };
+    // The installer's, which it labels the root with once the method is done; bootc names the root by its UUID.
+    a.need("label")?;
+    bootc::install(&i)
 }
 
 #[cfg(test)]
