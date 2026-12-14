@@ -131,9 +131,26 @@ for f in usr/lib/systemd/systemd usr/lib/ostree/ostree-prepare-root "${INITRAMFS
     grep -q " $f\$" /tmp/initramfs.list ||
         { echo "initramfs for $KVER lacks $f" >&2; exit 1; }
 done
+# The kernel loads a module it needs (composefs' erofs and overlay among them) by its CONFIG_MODPROBE_PATH, in the
+# initramfs and after: a path the base lacks loads none.
+modprobe_path=
+[ ! -f "/usr/lib/modules/$KVER/config" ] ||
+    modprobe_path="$(sed -n 's/^CONFIG_MODPROBE_PATH="\(.*\)"$/\1/p' "/usr/lib/modules/$KVER/config")"
+if [ -n "$modprobe_path" ]; then
+    [ -e "$modprobe_path" ] || { echo "$KVER loads modules with $modprobe_path, which the image lacks" >&2; exit 1; }
+    modprobe_path="$(readlink -f "$(dirname "$modprobe_path")")/$(basename "$modprobe_path")"
+    grep -qE " ${modprobe_path#/}( |\$)" /tmp/initramfs.list ||
+        { echo "$KVER loads modules with $modprobe_path, which its initramfs lacks" >&2; exit 1; }
+fi
 if [ -n "$bootc_module" ]; then
     grep -q ' usr/lib/bootc/initramfs-setup$' /tmp/initramfs.list ||
         { echo "initramfs for $KVER lacks bootc's initramfs-setup" >&2; exit 1; }
+    for m in erofs overlay; do
+        awk -v d="lib/modules/$KVER/" -v m="$m" 'index($NF, d) && $NF ~ ("/" m "\\.ko(\\.[a-z0-9]+)?$") { f = 1 }
+            END { exit !f }' /tmp/initramfs.list ||
+            grep -q "/$m\.ko\$" "/usr/lib/modules/$KVER/modules.builtin" ||
+            { echo "initramfs for $KVER lacks $m, which a composefs root mounts" >&2; exit 1; }
+    done
 else
     echo "::warning::bootc has no dracut module here: the composefs backend cannot boot this image"
 fi
