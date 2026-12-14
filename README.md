@@ -228,7 +228,8 @@ packages only. The others (Debian) take `ghcr.io/<owner>/asahi-kernel`'s: a `lin
 `kernel-asahi*` and `asahi-platform` RPMs, which an rpm image without `"kernel"` takes. The layer
 ([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
 and Debian bases) adds Asahi's userspace from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi
-repository; Debian: `asahi-platform`, and `asahi-scripts` from backports): `dracut-asahi` (the firmware the Asahi installer put on
+repository, with its `asahi-platform-metapackage` where it installs (not AlmaLinux: no `update-m1n1`);
+Debian: `asahi-platform`, and `asahi-scripts` from backports): `dracut-asahi` (the firmware the Asahi installer put on
 the ESP; on Debian in `asahi-scripts`), `speakersafetyd`, and where they install `asahi-audio`, `tiny-dfr`,
 `asahi-battery` and `update-m1n1` (both in `asahi-scripts` on Debian). Debian's Mesa has the Asahi GPU driver
 from backports on: apt is pinned to take Mesa from there (`/etc/apt/preferences.d/psboot-asahi-mesa`), so a
