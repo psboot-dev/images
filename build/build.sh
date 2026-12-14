@@ -110,6 +110,7 @@ for u in system/bootloader-update system/greenboot-healthcheck \
     [ -f "/usr/lib/systemd/$u.service" ] || continue
     install -D -m 0644 /ctx/no-grub.conf "/usr/lib/systemd/$u.service.d/10-psboot.conf"
 done
+install -D -m 0644 /ctx/tmpfiles-resolv.conf /usr/lib/tmpfiles.d/psboot-resolv.conf
 
 # dracut silently skips the dangling /root link (/var/roothome).
 depmod -a "$KVER"
