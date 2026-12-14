@@ -242,7 +242,9 @@ jobs:
           mount "${loop}p1" "$W/m"
           entry="$(cat "$W"/m/boot/loader/entries/*.conf)"
           echo "$entry"
-          grep -q '^options .*root=LABEL=ps5root ' <<<"$entry"
+          uuid="$(blkid -p -o value -s UUID "${loop}p1")"
+          [ -n "$uuid" ]
+          grep -q "^options .*root=UUID=$uuid " <<<"$entry"
           [ -d "$W/m/boot/efi" ]
           ls "$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"/usr/lib/modules/*/vmlinuz
           # Boot counting on it, as for btrfs on ostree: psboot-ps5 load gives the entry its tries.
@@ -364,8 +366,10 @@ jobs:
           from
           udevadm settle 2>/dev/null || sleep 1
           [ "$(blkid -p -o value -s TYPE "${loop}p1")" = btrfs ]
+          uuid="$(blkid -p -o value -s UUID "${loop}p1")"
+          [ -n "$uuid" ]
           mount "${loop}p1" "$W/m"
-          grep -q '^options .*root=LABEL=ps5root ' "$W"/m/boot/loader/entries/*.conf
+          grep -q "^options .*root=UUID=$uuid " "$W"/m/boot/loader/entries/*.conf
           follows "$(echo "$W"/m/ostree/deploy/*/deploy/*.0.origin)"
           umount "$W/m"
           blank 40961M
@@ -374,6 +378,8 @@ jobs:
           udevadm settle 2>/dev/null || sleep 1
           sfdisk --dump "$loop"
           [ "$(blkid -p -o value -s TYPE "${loop}p1")" = ext4 ]
+          uuid="$(blkid -p -o value -s UUID "${loop}p1")"
+          [ -n "$uuid" ]
           [ "$(blkid -p -o value -s TYPE "${loop}p3")" = exfat ]
           [ "$(blkid -p -o value -s PART_ENTRY_NAME "${loop}p3")" = psbootdata ]
           mount "${loop}p1" "$W/m"
@@ -383,7 +389,7 @@ jobs:
           mount -o ro "${loop}p2" "$W/m"
           entry="$(cat "$W"/m/loader/entries/*.conf)"
           echo "$entry"
-          grep -q '^options .*root=LABEL=ps5root ' <<<"$entry"
+          grep -q "^options .*root=UUID=$uuid " <<<"$entry"
           grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
           umount "$W/m"
           losetup -d "$loop" "$store"
