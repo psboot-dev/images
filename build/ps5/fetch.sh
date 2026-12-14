@@ -2,7 +2,7 @@
 # What a PS5 image takes from elsewhere, in build/ps5/fetched for platform.sh; run it before the image's podman
 # build. psboot-ps5/: psboot-ps5's files, rootfs.tar of ghcr.io/<owner>/psboot-ps5 at the psboot-ps5 commit
 # psboot-ps5.rev pins (PSBOOT_PS5_REF=<ref> for another), unpacked; psboot-ps5.ref: that ref. runtime: the
-# installer's runtime for `ps5-install method` (runtime/), ghcr.io/<owner>/ps5-install-runtime, the owner from
+# installer's runtime for `ps5-install method` (runtime/), ghcr.io/<owner>/psboot-install-runtime, the owner from
 # GITHUB_REPOSITORY=<owner>/<name> or Cargo.toml's repository; by RUNTIME_DIGEST=sha256:<hex>, its manifest's, when
 # given, else :latest.
 set -euo pipefail
@@ -19,7 +19,7 @@ PSBOOT_PS5_REF="${PSBOOT_PS5_REF:-ghcr.io/${owner%%/*}/psboot-ps5:${rev::12}}"
 PSBOOT_PS5_REF="${PSBOOT_PS5_REF,,}"
 
 repo="${GITHUB_REPOSITORY:-$(sed -n 's|^repository = "https://github.com/\(.*\)"$|\1|p' "$ROOT/Cargo.toml")}"
-runtime="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"${repo%%/*}")/ps5-install-runtime"
+runtime="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"${repo%%/*}")/psboot-install-runtime"
 if [ -n "${RUNTIME_DIGEST:-}" ]; then runtime+="@$RUNTIME_DIGEST"; else runtime+=":latest"; fi
 
 rm -rf "$D"

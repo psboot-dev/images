@@ -37,7 +37,7 @@ jobs:
       - name: catalog.json
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          image="ghcr.io/$owner/ps5-install-runtime"
+          image="ghcr.io/$owner/psboot-install-runtime"
           # A manifest's digest as the registry serves it, which a copy with --preserve-digests keeps (an OCI image
           # layout's index.json names it).
           digest() { echo "sha256:$(sha256sum < "$1" | cut -d' ' -f1)"; }

@@ -7,7 +7,7 @@
 # and label, a boot entry in its /boot with root=UUID= and the image's kernel, and follows the registry's image.
 # Then `psboot-install remove` takes the partition out again: the table and the kernel's are as before. composefs,
 # which keeps its boot files on an ESP, is refused with nothing written.
-# Usage: sudo tests/asahi-install-test.sh <psboot-install> <install.conf> <runtime: ghcr.io/<owner>/ps5-install-runtime@sha256:...> <image>
+# Usage: sudo tests/asahi-install-test.sh <psboot-install> <install.conf> <runtime: ghcr.io/<owner>/psboot-install-runtime@sha256:...> <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
 CONF="$(realpath "$2")"

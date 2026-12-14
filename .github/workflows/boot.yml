@@ -1,6 +1,6 @@
 name: boot
 
-# ps5-install-runtime (where an installer runs crates/bootc-method), for amd64 and arm64, and bootc installs through
+# psboot-install-runtime (where an installer runs crates/bootc-method), for amd64 and arm64, and bootc installs through
 # it: the PS5's with psboot-ps5's ps5-install and the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at
 # the commit build/ps5/psboot-ps5.rev pins (the boot files are psboot-ps5's, from its psboot-ps5:<commit>); an asahi
 # image's in a Mac's free space with psboot-install, as psboot-asahi's psboot has it at the commit
@@ -80,7 +80,7 @@ jobs:
           PR: ${{ github.event.number }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-runtime"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-install-runtime"
           # The tags' ending: none for amd64.
           arch=
           [ "$ARCH" = amd64 ] || arch="-$ARCH"
@@ -109,8 +109,8 @@ jobs:
           if [ -z "$tag" ]; then
             pinned "$image:$key"
           else
-            sudo podman build -q -t localhost/ps5-install-runtime -f runtime/Containerfile .
-            cid="$(sudo podman create localhost/ps5-install-runtime)"
+            sudo podman build -q -t localhost/psboot-install-runtime -f runtime/Containerfile .
+            cid="$(sudo podman create localhost/psboot-install-runtime)"
             sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
             sudo podman rm -f "$cid" >/dev/null
             ls -l runtime.tar.zst
@@ -144,7 +144,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          versions="users/$GITHUB_REPOSITORY_OWNER/packages/container/ps5-install-runtime/versions"
+          versions="users/$GITHUB_REPOSITORY_OWNER/packages/container/psboot-install-runtime/versions"
           untagged="$(gh api --paginate "$versions?per_page=100" \
             --jq '.[] | select((.metadata.container.tags // []) == []) | "\(.created_at) \(.id)"')"
           ids="$(sort -k1,1 -k2,2n <<<"$untagged" | head -n 100 | cut -d' ' -f2)"

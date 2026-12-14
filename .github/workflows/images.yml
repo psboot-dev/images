@@ -195,11 +195,11 @@ jobs:
           # The ps5 images' installer runtime (build/ps5/fetch.sh), one for the run: by digest once boot, which runs
           # beside this, has built these sources; until then :latest, and the next run takes the digest.
           # shellcheck disable=SC2046 # one path per word
-          runtime="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ps5-install-runtime:src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
+          runtime="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-install-runtime:src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
           if skopeo inspect --raw "docker://$runtime" > "$RUNNER_TEMP/runtime.json" 2>/dev/null; then
             echo "runtime=sha256:$(sha256sum < "$RUNNER_TEMP/runtime.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::no $runtime yet: the ps5 images' installer takes ps5-install-runtime:latest"
+            echo "::notice::no $runtime yet: the ps5 images' installer takes psboot-install-runtime:latest"
           fi
           jq -r '.[] | "\(.platform)-\(.name):\(.tag)  \(.base)"' <<<"$variants"
 

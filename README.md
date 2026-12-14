@@ -91,7 +91,7 @@ reader needs; nothing is put together from names. `version` is 3 (a reader of an
 
 - `method`: how the list installs. `bootc` (an image installed by bootc) is the only one so far; a list of
   raw disk images would be `disk`, one of root file systems (from kiwi or distrobuilder recipes) `rootfs`;
-- `runtime`: the installer's runtime, `ghcr.io/<owner>/ps5-install-runtime` by the digest of the platform's
+- `runtime`: the installer's runtime, `ghcr.io/<owner>/psboot-install-runtime` by the digest of the platform's
   architecture's manifest (`ps5` amd64, `asahi` arm64), in which the installer runs the method; none before it is
   pushed;
 - `images`: each entry of `.github/images.json` with its `image` (`ghcr.io/<owner>/<platform>-<name>:<tag>`),
@@ -135,7 +135,7 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
 - [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
-  `ps5-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
+  `psboot-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
   for amd64 and on an arm64 runner for arm64 (its tags end in `-arm64`: `latest-arm64`; one manifest per
   architecture, no index), and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
   ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting); on an arm64 runner
@@ -204,7 +204,7 @@ How these behave at boot (boot counting, reboots, the menu, `cmdline.txt`) is in
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5).
 
 Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) is made, and converted in place, by
-`ghcr.io/<owner>/ps5-install-runtime`: [`runtime/`](runtime) with this repository's method
+`ghcr.io/<owner>/psboot-install-runtime`: [`runtime/`](runtime) with this repository's method
 ([`crates/bootc-method`](crates/bootc-method)), which psboot-ps5's `ps5-install` runs by the method contract (3, at
 `/usr/libexec/psboot-install/method`) in psboot-ps5's README; the method knows bootc, `ps5-install` the PS5's drives. The method installs from the registry
 or, given `--source oci:DIR`, from an OCI image layout with that one image (`skopeo copy --preserve-digests
