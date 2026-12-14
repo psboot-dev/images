@@ -28,8 +28,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { dir: centos-hyperscale, tag: stream10, arch: amd64 }
-          - { dir: centos-hyperscale, tag: stream10, arch: arm64 }
+          - { dir: centos, tag: stream10, arch: amd64 }
+          - { dir: centos, tag: stream10, arch: arm64 }
     env:
       DIR: bases/${{ matrix.dir }}
       TAG: ${{ matrix.tag }}-${{ matrix.arch }}
@@ -79,7 +79,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { dir: centos-hyperscale, tag: stream10 }
+          - { dir: centos, tag: stream10 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

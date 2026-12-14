@@ -1,0 +1,38 @@
+# CentOS Stream 10: with the CentOS Hyperscale SIG's repositories, spin release and kernel (centos-hyperscale), and
+# with the spin's desktops on either. build.sh has the steps.
+
+FROM quay.io/centos-bootc/centos-bootc:stream10 AS centos-hyperscale
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh hyperscale
+LABEL containers.bootc=1
+RUN bootc container lint
+
+FROM centos-hyperscale AS _hyperscale-desktop
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh desktop
+
+FROM _hyperscale-desktop AS centos-hyperscale-gnome
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh gnome
+RUN bootc container lint
+
+FROM quay.io/centos-bootc/centos-bootc:stream10 AS _desktop
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh desktop
+
+FROM _desktop AS centos-gnome
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh gnome
+RUN bootc container lint
+
+# KDE is off for now (bases.yml builds no _ stage): EPEL 10.4's Plasma 6.7.5 still wants Qt 6.10 after Qt 6.11
+# came in.
+FROM _hyperscale-desktop AS _centos-hyperscale-kde
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh kde
+RUN bootc container lint
+
+FROM _desktop AS _centos-kde
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh kde
+RUN bootc container lint
