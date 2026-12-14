@@ -243,8 +243,8 @@ arguments, and psboot boots it from there. On composefs, the method gets psboot'
 `EFI/Linux/` there, beside psboot's files, and psboot boots them. The method writes no loader (`bootctl install` is
 skipped) and fails, naming them, if any file that was on the ESP changed or went. One composefs system per ESP: the
 method refuses an ESP with entries already, or with a `loader/loader.conf`, and one with less than 256 MiB free
-(psboot-images' `ESP_ROOM`); the menu offers composefs only where these hold, and not on btrfs where memory pages
-are larger than 4 KiB. Removing the system deletes its entries and the kernels only they name. Until that
+(psboot-images' `ESP_ROOM`); the menu offers composefs only where these hold. Removing the system deletes its
+entries and the kernels only they name. Until that
 installer is published, an `asahi` image reaches a Mac by
 `bootc switch` from Fedora Asahi Remix.
 
