@@ -91,9 +91,8 @@ reader needs; nothing is put together from names. `version` is 3 (a reader of an
 
 - `method`: how the list installs. `bootc` (an image installed by bootc) is the only one so far; a list of
   raw disk images would be `disk`, one of root file systems (from kiwi or distrobuilder recipes) `rootfs`;
-- `runtime`: the installer's runtime, `ghcr.io/<owner>/psboot-install-runtime` by the digest of the platform's
-  architecture's manifest (`ps5` amd64, `asahi` arm64), in which the installer runs the method; none before it is
-  pushed;
+- `runtime`: the installer's runtime, `ghcr.io/<owner>/psboot-install-runtime` by the digest of its index (amd64
+  and arm64), in which the installer runs the method; none before it is pushed;
 - `images`: each entry of `.github/images.json` with its `image` (`ghcr.io/<owner>/<platform>-<name>:<tag>`),
   `tag`, `digest` and `aliases` (those of its image's tags now the same manifest, version-sorted);
 - `per_release`: each entry with its `image` at `latest` (the newest release) and `releases`: the release tags
@@ -136,8 +135,8 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
   `psboot-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
-  for amd64 and on an arm64 runner for arm64 (its tags end in `-arm64`: `latest-arm64`; one manifest per
-  architecture, no index), and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
+  for amd64 and on an arm64 runner for arm64 (`:<key>-amd64`, `:<key>-arm64`), then their index (`:<key>`,
+  `:latest`, `:src-<hash>`), and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
   ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting); on an arm64 runner
   `psboot-install` (psboot's `psboot-install-aarch64` at the commit psboot-asahi's `psboot.rev` pins, with
   psboot-asahi's `install.conf`, psboot-asahi at the commit in
@@ -235,7 +234,7 @@ runs it on an upgrade: after one that changed the kernel or that commit, run `su
 reboot.
 
 psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
-list's `runtime` (the arm64 build) and its method, as on the PS5 but on bootc's ostree backend alone and with no
+list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but on bootc's ostree backend alone and with no
 ESP: psboot's ESP is never given to the method, which would format it. The root's boot entry is in its own
 `/boot`, with `root=UUID=<its file system's UUID>` and the image's kernel arguments, and psboot boots it from there. Until that
 installer is published, an `asahi` image reaches a Mac by
