@@ -227,12 +227,6 @@ platform_setup() {
     systemctl enable speakersafetyd.service
     # dracut-asahi mounts the firmware here.
     mkdir -p /usr/lib/firmware/vendor
-    # Asahi's 7.3 brcmfmac refuses every connect that hands the handshake to the firmware supplicant with FT-PSK, which
-    # wpa_supplicant (built with FT) and iwd choose where a WPA2 AP offers 802.11r: a WARN in brcmf_cfg80211_connect, and
-    # the passphrase is asked again. Linux 7.4's f84e486e1 fixes it. Without the firmware supplicant (0x2000) and its SAE
-    # offload (0x80000) the supplicant does the handshake itself.
-    mkdir -p /usr/lib/modprobe.d
-    echo 'options brcmfmac feature_disable=0x82000' > /usr/lib/modprobe.d/psboot-asahi-brcmfmac.conf
     # Debian with no Mesa: deb_mesa checked that apt's has the driver.
     compgen -G '/usr/lib64/dri/asahi_dri.so' >/dev/null || compgen -G '/usr/lib/*/dri/asahi_dri.so' >/dev/null ||
         { [ "$FAMILY" = deb ] && ! dpkg -s libgl1-mesa-dri >/dev/null 2>&1; } ||

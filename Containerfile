@@ -20,5 +20,11 @@ RUN --mount=type=bind,from=ctx,src=/,dst=/ctx \
 # LINT=0: local builds under rosetta only.
 ARG LINT=1
 # The base's /run and /tmp go in the lint's layer: build.sh had a tmpfs on both.
-RUN --mount=type=bind,from=ctx,src=/,dst=/ctx \
-    /ctx/empty-run-tmp.sh && { [ "$LINT" = 0 ] || bootc container lint; }
+# With no network the build mounts nothing on /etc/resolv.conf, so the image's own is written here: a regular one is
+# not empty and readable by every user, and NetworkManager keeps that mode when it rewrites it. A symlink
+# (systemd-resolved's) stays.
+RUN --network=none --mount=type=bind,from=ctx,src=/,dst=/ctx \
+    /ctx/empty-run-tmp.sh && \
+    { [ -L /etc/resolv.conf ] || { [ -s /etc/resolv.conf ] || echo '# NetworkManager writes this file' > /etc/resolv.conf; \
+      chmod 0644 /etc/resolv.conf; }; } && \
+    { [ "$LINT" = 0 ] || bootc container lint; }
