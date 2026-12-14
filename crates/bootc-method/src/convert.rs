@@ -522,6 +522,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             source: b.source,
             part: b.root,
             esp: Some(b.esp),
+            shared_esp: None,
             fs: b.fs,
             backend: b.to,
             args: &[],

@@ -4,9 +4,10 @@
 //! platform.
 mod bootc;
 mod convert;
+mod shared;
 mod sys;
 
-use bootc::{Filesystem, Install};
+use bootc::{Backend, Filesystem, Install};
 use convert::Drive;
 use std::process::exit;
 use sys::Res;
@@ -29,9 +30,14 @@ Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which na
   DRIVE: --root DEV --esp DEV --label LABEL [--format-esp] [--shrink-for-esp SECTORS]
 
 Run by the installer:
-  install --image IMAGE [--source oci:DIR] --part PART [--esp ESP] --filesystem FS --backend BACKEND --label LABEL
-          [-- BOOTC ARGS]
+  install --image IMAGE [--source oci:DIR] --part PART [--esp ESP | --shared-esp ESP] --filesystem FS
+          --backend BACKEND --label LABEL [-- BOOTC ARGS]
   contract              the method contract it speaks
+
+--esp ESP is formatted for the root's boot files. --shared-esp ESP (composefs only) keeps the platform's loader,
+which stays: it is not formatted, bootctl installs nothing there, every file on it before is there after, the
+same, or the install fails; it must be its disk's only ESP that bootc sees, hold no other system's boot entries
+and have 256 MiB free.
 
 IMAGE is the registry's, which the installed system follows. --source oci:DIR installs it from DIR, an OCI image
 layout holding that one image (skopeo copy --preserve-digests docker://IMAGE@DIGEST oci:DIR), fetching nothing.";
@@ -54,7 +60,7 @@ struct Args {
 }
 
 const SWITCHES: [&str; 6] = ["-y", "--yes", "--rollback", "--finish", "--format-esp", "-h"];
-const INSTALL_OPTS: [&str; 7] = ["image", "source", "part", "esp", "filesystem", "backend", "label"];
+const INSTALL_OPTS: [&str; 8] = ["image", "source", "part", "esp", "shared-esp", "filesystem", "backend", "label"];
 const CONVERT_OPTS: [&str; 7] = ["root", "esp", "label", "shrink-for-esp", "filesystem", "backend", "source"];
 
 impl Args {
@@ -186,13 +192,26 @@ fn install(a: &Args) -> Res {
         source: source(a)?,
         part: a.need("part")?,
         esp: a.opt("esp"),
+        shared_esp: a.opt("shared-esp"),
         fs: Filesystem::named(a.need("filesystem")?)?,
         backend: a.need("backend")?.parse()?,
         args: &a.rest,
     };
     // The installer's, which it labels the root with once the method is done; bootc names the root by its UUID.
     a.need("label")?;
+    shared_esp_ok(&i)?;
     bootc::install(&i)
+}
+
+/// --shared-esp: not with --esp, and for composefs, which keeps its boot files on an ESP.
+fn shared_esp_ok(i: &Install) -> Res {
+    match (i.esp, i.shared_esp, i.backend) {
+        (Some(_), Some(_), _) => Err("--esp and --shared-esp: one ESP or the other".into()),
+        (_, Some(_), Backend::Ostree) => {
+            Err("--shared-esp is for composefs: ostree keeps its boot files in /boot".into())
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -221,6 +240,33 @@ mod tests {
         let a = p(&["convert", "--root", "r", "--source=oci:/s", "img"]).unwrap();
         assert_eq!((a.unknown(&CONVERT_OPTS), a.opt("source")), (None, Some("oci:/s")));
         assert_eq!(a.words, ["convert", "img"]);
+        let a = p(&["install", "--shared-esp=/dev/nvme0n1p4", "--part", "p"]).unwrap();
+        assert_eq!((a.opt("shared-esp"), a.opt("esp"), a.unknown(&INSTALL_OPTS)), (Some("/dev/nvme0n1p4"), None, None));
+        assert_eq!(a.unknown(&CONVERT_OPTS), Some("shared-esp"));
+    }
+
+    #[test]
+    fn shared_esps() {
+        let i = |esp, shared, backend| Install {
+            image: "i",
+            source: None,
+            part: "/dev/p",
+            esp,
+            shared_esp: shared,
+            fs: &bootc::EXT4,
+            backend,
+            args: &[],
+        };
+        assert_eq!(shared_esp_ok(&i(None, Some("/dev/e"), Backend::Composefs)), Ok(()));
+        assert_eq!(shared_esp_ok(&i(Some("/dev/e"), None, Backend::Composefs)), Ok(()));
+        assert_eq!(shared_esp_ok(&i(None, None, Backend::Ostree)), Ok(()));
+        let both = shared_esp_ok(&i(Some("/dev/e"), Some("/dev/e"), Backend::Composefs));
+        assert_eq!(both.err().as_deref(), Some("--esp and --shared-esp: one ESP or the other"));
+        let ostree = shared_esp_ok(&i(None, Some("/dev/e"), Backend::Ostree));
+        assert_eq!(
+            ostree.err().as_deref(),
+            Some("--shared-esp is for composefs: ostree keeps its boot files in /boot")
+        );
     }
 
     #[test]
