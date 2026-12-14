@@ -237,7 +237,7 @@ reboot.
 psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
 list's `runtime` (the arm64 build) and its method, as on the PS5 but on bootc's ostree backend alone and with no
 ESP: psboot's ESP is never given to the method, which would format it. The root's boot entry is in its own
-`/boot`, with `root=LABEL=<label>` and the image's kernel arguments, and psboot boots it from there. Until that
+`/boot`, with `root=UUID=<its file system's UUID>` and the image's kernel arguments, and psboot boots it from there. Until that
 installer is published, an `asahi` image reaches a Mac by
 `bootc switch` from Fedora Asahi Remix.
 

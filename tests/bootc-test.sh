@@ -31,6 +31,14 @@ disk() {
     udevadm settle 2>/dev/null || sleep 1
 }
 
+# The boot entry ENTRY names the root on PART by its file system's UUID, as the method has bootc name it.
+root_is() {
+    local uuid
+    uuid="$(blkid -p -o value -s UUID "$1")"
+    [ -n "$uuid" ] || return 1
+    grep -q "^options .*root=UUID=$uuid " <<<"$2"
+}
+
 mkdir "$W/m"
 if [ "$BACKEND" = ostree ]; then
     disk $'label: gpt\ntype=linux, name=ps5root-m2'
@@ -40,7 +48,7 @@ if [ "$BACKEND" = ostree ]; then
     mount "${LOOP}p1" "$W/m"
     entry="$(cat "$W"/m/boot/loader/entries/*.conf)"
     echo "$entry"
-    grep -q '^options .*root=LABEL=ps5btrfs ' <<<"$entry"
+    root_is "${LOOP}p1" "$entry"
     grep -q '^options .*rootflags=compress=zstd:1' <<<"$entry"
     [ -d "$W/m/boot/efi" ]
     deploy="$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"
@@ -76,10 +84,11 @@ if [ "$BACKEND" = convert-usb ]; then
     echo 'root=LABEL=ps5root' >"$W/m/cmdline.txt"
     umount "$W/m"
     mkfs.ext4 -q -L ps5root "${LOOP}p2"
+    uuid="$(blkid -p -o value -s UUID "${LOOP}p2")"
     mount "${LOOP}p2" "$W/m"
     podman run --rm --privileged --pid=host -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
         --security-opt label=type:unconfined_t -v "$W/m":/target "$IMAGE" \
-        bootc install to-filesystem --bootloader=none --skip-fetch-check --root-mount-spec=LABEL=ps5root /target
+        bootc install to-filesystem --bootloader=none --skip-fetch-check "--root-mount-spec=UUID=$uuid" /target
     mount -o remount,rw "$W/m"
     deploy="$(echo "$W"/m/ostree/deploy/default/deploy/*.0)"
     mkdir -p "$W/m/ostree/deploy/default/var/home/ps5test"
@@ -99,7 +108,7 @@ if [ "$BACKEND" = convert-usb ]; then
         ls -R "$W/m"
         entry="$(cat "$W"/m/loader/entries/*.conf)"
         echo "$entry"
-        grep -q '^options .*root=LABEL=ps5root ' <<<"$entry"
+        root_is "${LOOP}p2" "$entry"
         grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
         # psboot, not systemd-boot, and the drive's own files.
         [ -s "$W/m/psboot/uboot-shim" ] && [ -f "$W/m/cmdline.txt" ]
@@ -145,10 +154,12 @@ if [ "$BACKEND" = convert ]; then
     addpart "$LOOP" 1 "$first" "$((last - first + 1))"
     udevadm settle 2>/dev/null || sleep 1
     mkfs.ext4 -q -L ps5root-m2 "${LOOP}p1"
+    # btrfs-convert and back keep it: the entries that stay name the root by it.
+    uuid="$(blkid -p -o value -s UUID "${LOOP}p1")"
     mount "${LOOP}p1" "$W/m"
     podman run --rm --privileged --pid=host -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
         --security-opt label=type:unconfined_t -v "$W/m":/target "$IMAGE" \
-        bootc install to-filesystem --bootloader=none --skip-fetch-check --root-mount-spec=LABEL=ps5root-m2 /target
+        bootc install to-filesystem --bootloader=none --skip-fetch-check "--root-mount-spec=UUID=$uuid" /target
     # bootc leaves it read-only. What the old install has of its own: a home, a user, a file added, one deleted.
     mount -o remount,rw "$W/m"
     deploy="$(echo "$W"/m/ostree/deploy/default/deploy/*.0)"
@@ -162,6 +173,7 @@ if [ "$BACKEND" = convert ]; then
     check() {
         [ "$(blkid -p -o value -s TYPE "${LOOP}p1")" = btrfs ]
         [ "$(blkid -p -o value -s LABEL "${LOOP}p1")" = ps5root-m2 ]
+        [ "$(blkid -p -o value -s UUID "${LOOP}p1")" = "$uuid" ]
         [ "$(blkid -p -o value -s TYPE "${LOOP}p2")" = vfat ]
         mount "${LOOP}p1" "$W/m"
         ls "$W/m"
@@ -175,7 +187,7 @@ if [ "$BACKEND" = convert ]; then
         mount -o ro "${LOOP}p2" "$W/m"
         entry="$(cat "$W"/m/loader/entries/*.conf)"
         echo "$entry"
-        grep -q '^options .*root=LABEL=ps5root-m2 ' <<<"$entry"
+        root_is "${LOOP}p1" "$entry"
         grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
         umount "$W/m"
     }
@@ -184,12 +196,15 @@ if [ "$BACKEND" = convert ]; then
     "$BIN" method convert --target m2 --rollback --yes
     mount "${LOOP}p1" "$W/m"
     [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/ps5-ostree" ]
+    # The old install's entry, from the ext4 it was, finds it on btrfs.
+    root_is "${LOOP}p1" "$(cat "$W"/m/boot/loader/entries/*.conf)"
     umount "$W/m"
     mount -o ro "${LOOP}p2" "$W/m"
     if grep -qs composefs "$W"/m/loader/entries/*.conf; then exit 1; fi
     umount "$W/m"
     "$BIN" method convert --target m2 --filesystem ext4 --yes
     [ "$(blkid -p -o value -s TYPE "${LOOP}p1")" = ext4 ]
+    [ "$(blkid -p -o value -s UUID "${LOOP}p1")" = "$uuid" ]
     mount "${LOOP}p1" "$W/m"
     [ "$(cat "$W/m/ostree/deploy/default/var/home/ps5test/file")" = kept ] && [ ! -e "$W/m/ext2_saved" ]
     umount "$W/m"
@@ -208,6 +223,7 @@ if [ "$BACKEND" = convert ]; then
         [ -d "$W/m/ps5-composefs/composefs" ] && [ ! -e "$W/m/composefs" ]
         [ "$(cat "$W/m/ostree/deploy/default/var/home/ps5test/file")" = kept ]
         grep -q '^ps5test:' "$W"/m/ostree/deploy/default/deploy/*.0/etc/passwd
+        root_is "${LOOP}p1" "$(cat "$W"/m/boot/loader/entries/*.conf)"
         umount "$W/m"
     }
     "$BIN" method convert --target m2 --backend ostree --yes
@@ -259,7 +275,7 @@ mount -o ro "${LOOP}p2" "$W/m"
 find "$W/m" -type f | sort
 entry="$(cat "$W"/m/loader/entries/*.conf)"
 echo "$entry"
-grep -q '^options .*root=LABEL=ps5cfs ' <<<"$entry"
+root_is "${LOOP}p1" "$entry"
 grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
 ls "$W"/m/EFI/Linux/bootc_composefs-*/
 umount "$W/m"
