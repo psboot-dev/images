@@ -110,7 +110,7 @@ jobs:
           # that entry, a bases/ directory the images on its stages; anything else shared, all. So does a push to
           # main, from kernel's last successful push or nightly run there, and with the images on each kernel it
           # pushed. The nightly run, a dispatch and a dispatch on the branch with only=all build them all.
-          base= files= kernels=()
+          base= files= kernels=() bases=()
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             base="$BASE_SHA"
             # Both names of a renamed file. Read first, so a failed request fails the job.
@@ -127,7 +127,7 @@ jobs:
             fi
           fi
           if [ -n "$base" ]; then
-            all=false platforms=() families=() bases=()
+            all=false platforms=() families=()
             while read -r f; do
               case $f in
                 *.md) ;;
@@ -181,6 +181,9 @@ jobs:
           # A pull request or push may reach no image; anything else builds at least one.
           [ "$(jq length <<<"$variants")" -gt 0 ] || { [ -n "$base" ] && [ "$reached" = 0 ]; } ||
             { echo "::error::no image${ONLY:+ named $ONLY}"; exit 1; }
+          # A pull request builds a base from bases/ itself where it changes that base's directory.
+          variants="$(jq -c --arg b "${bases[*]}" 'map(.build_base = (.base | sub(":.*"; "") | split("/") | last |
+            IN($b | split(" ")[])))' <<<"$variants")"
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
           # The ps5 images' installer runtime (build/ps5/fetch.sh), one for the run: by digest once boot, which runs
           # beside this, has built these sources; until then :latest, and the next run takes the digest.
@@ -227,6 +230,7 @@ jobs:
           BASE: ${{ matrix.base }}
           ALIASES: ${{ matrix.aliases }}
           KERNEL: ${{ matrix.kernel }}
+          BUILD_BASE: ${{ matrix.build_base }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
           PSBOOT_PS5_REF: ${{ inputs.psboot_ps5 }}
           RUNTIME: ${{ needs.variants.outputs.runtime }}
@@ -252,13 +256,14 @@ jobs:
               sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
             base="$mirror"
           fi
-          # A base made here (bases.yml), a stage of bases/*/Containerfile, is built from it on a pull request
-          # and until it is on ghcr.io.
+          # A base made here (bases.yml), a stage of bases/*/Containerfile, is built from it on a pull request that
+          # changes it and until it is on ghcr.io.
           name="${BASE#"ghcr.io/$owner/"}"
           name="${name%%:*}"
           dir="$(grep -lx "FROM .* AS ${name%-bootc}" bases/*/Containerfile 2>/dev/null | head -n 1 || true)"
           if [ "${BASE#"ghcr.io/$owner/"}" != "$BASE" ] && [ -n "$dir" ] &&
-             { [ "$GITHUB_EVENT_NAME" = pull_request ] || ! sudo skopeo inspect --raw "docker://$BASE" >/dev/null 2>&1; }; then
+             { { [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$BUILD_BASE" = true ]; } ||
+               ! sudo skopeo inspect --raw "docker://$BASE" >/dev/null 2>&1; }; then
             sudo podman build --target "${name%-bootc}" -t localhost/base "$(dirname "$dir")"
             base=localhost/base
           fi
