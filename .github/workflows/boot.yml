@@ -97,13 +97,6 @@ jobs:
           # Each tag's manifest has its own time: the same build by its file.
           files() { skopeo inspect --raw "docker://$image:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
           have="$(files "$key-$ARCH")"
-          # Once: before the index the key's tag was amd64's own manifest. It becomes amd64's child as it is, so
-          # the images built then, which name its digest, still find it.
-          if [ -z "$have" ] && [ "$ARCH" = amd64 ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ -n "$(files "$key")" ]; then
-            echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:$key-amd64"
-            have="$(files "$key-amd64")"
-          fi
           # The manifest as the registry has it, by its digest.
           pinned() {
             digest="sha256:$(skopeo inspect --raw "docker://$image:$1" | sha256sum | cut -d' ' -f1)"
