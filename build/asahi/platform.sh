@@ -44,15 +44,23 @@ includepkgs=${pkgs# }
 EOF
 }
 
-# Fedora Asahi Remix's kernel copr, kept in the image as the remix has it, for its kernel-16k only.
+# Fedora Asahi Remix's coprs, kept in the image as the remix has them, for its kernel-16k and its platform
+# metapackage only.
 fedora_asahi_copr() {
-    cat > /etc/yum.repos.d/fedora-asahi-kernel-copr.repo <<EOF
+    cat > /etc/yum.repos.d/fedora-asahi-copr.repo <<EOF
 [copr:copr.fedorainfracloud.org:group_asahi:kernel]
 name=Fedora Asahi Remix kernel copr
 baseurl=https://download.copr.fedorainfracloud.org/results/@asahi/kernel/fedora-\$releasever-\$basearch/
 gpgcheck=1
 gpgkey=https://download.copr.fedorainfracloud.org/results/@asahi/kernel/pubkey.gpg
 includepkgs=$KERNEL_16K
+
+[copr:copr.fedorainfracloud.org:group_asahi:fedora-remix-scripts]
+name=Fedora Asahi Remix scripts copr
+baseurl=https://download.copr.fedorainfracloud.org/results/@asahi/fedora-remix-scripts/fedora-\$releasever-\$basearch/
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/@asahi/fedora-remix-scripts/pubkey.gpg
+includepkgs=asahi-platform-metapackage*
 EOF
 }
 
@@ -154,6 +162,9 @@ EOF
 rpm_packages() {
     local p
     [ "${ID:-}" = fedora ] || { el_asahi_repo; el_asahi_mesa; }
+    # The remix's own list of what a Mac needs (firmware updates, ALSA UCM, Touch Bar, audio, Mesa's driconf); it
+    # conflicts with every kernel but kernel-16k.
+    [ "${KERNEL:-}" != fedora-asahi ] || dnf -y install asahi-platform-metapackage
     # dracut-asahi: the ESP's firmware (Wi-Fi, Bluetooth, trackpad; the Asahi installer put it there) in the
     # initramfs. speakersafetyd: the kernel keeps the speakers quiet without it.
     dnf -y install dracut-asahi speakersafetyd || { echo "no dracut-asahi or speakersafetyd for ${ID:-} ${VERSION_ID:-}" \
@@ -199,8 +210,9 @@ EOF
 deb_packages() {
     local p
     deb_mesa
-    apt_install "asahi-scripts/${VERSION_CODENAME:-}-backports" speakersafetyd ||
-        apt_install asahi-scripts speakersafetyd
+    # asahi-platform: Debian's list of what a Mac needs (m1n1, U-Boot, firmware extraction, audio).
+    apt_install "asahi-scripts/${VERSION_CODENAME:-}-backports" speakersafetyd asahi-platform ||
+        apt_install asahi-scripts speakersafetyd asahi-platform
     [ -f /usr/lib/dracut/modules.d/99asahi-firmware/module-setup.sh ] ||
         { echo "asahi-scripts $(dpkg-query -W -f '${Version}' asahi-scripts) has no dracut module" >&2; exit 1; }
     for p in asahi-audio tiny-dfr; do

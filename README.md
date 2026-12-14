@@ -222,13 +222,13 @@ The `asahi` images are built for arm64, for Macs that boot
 [psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. Where the base's
 distribution builds an Apple Silicon kernel, the image takes that `kernel-16k` in place of the base's kernel
 (`"kernel"` in `.github/images.json`): `fedora-asahi`, Fedora Asahi Remix's `@asahi/kernel` copr
-(`/etc/yum.repos.d/fedora-asahi-kernel-copr.repo`), and `hyperscale`, the CentOS Hyperscale SIG's
+(`/etc/yum.repos.d/fedora-asahi-copr.repo`, with the remix's `asahi-platform-metapackage`), and `hyperscale`, the CentOS Hyperscale SIG's
 `@centoshyperscale/asahi` copr (`/etc/yum.repos.d/hyperscale-asahi-copr.repo`), both kept enabled for those
 packages only. The others (Debian) take `ghcr.io/<owner>/asahi-kernel`'s: a `linux-asahi` .deb, and
 `kernel-asahi*` and `asahi-platform` RPMs, which an rpm image without `"kernel"` takes. The layer
 ([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
 and Debian bases) adds Asahi's userspace from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi
-repository; Debian: `asahi-scripts` from backports): `dracut-asahi` (the firmware the Asahi installer put on
+repository; Debian: `asahi-platform`, and `asahi-scripts` from backports): `dracut-asahi` (the firmware the Asahi installer put on
 the ESP; on Debian in `asahi-scripts`), `speakersafetyd`, and where they install `asahi-audio`, `tiny-dfr`,
 `asahi-battery` and `update-m1n1` (both in `asahi-scripts` on Debian). Debian's Mesa has the Asahi GPU driver
 from backports on: apt is pinned to take Mesa from there (`/etc/apt/preferences.d/psboot-asahi-mesa`), so a
