@@ -64,13 +64,16 @@ if [ "${KERNEL:-}" = hyperscale ]; then
         providers="$(rpm -q --whatprovides kernel-uname-r --qf '%{NAME}\n' | sort -u)"
         [ "$providers" = kernel-16k-core ] ||
             { echo "kernel-uname-r is provided by: $providers" >&2; exit 1; }
-        # What the Macs and psboot-asahi need, as kernel/asahi/asahi.config has it.
+        # What the Macs and psboot-asahi need, as kernel/asahi/asahi.config has it; without the speakers' driver
+        # (macaudio) the image still boots.
         config="$(kernel_files | grep '^/usr/lib/modules/[^/]*/config$')"
         for o in ARCH_APPLE=y ARM64_16K_PAGES=y EFI_ZBOOT=y KEXEC_FILE=y NVME_APPLE DRM_ASAHI APPLE_DOCKCHANNEL \
-            HID_DOCKCHANNEL SND_SOC_APPLE_MACAUDIO; do
+            HID_DOCKCHANNEL; do
             case $o in *=*) re="^CONFIG_$o\$" ;; *) re="^CONFIG_$o=[ym]\$" ;; esac
             grep -q "$re" "$config" || { echo "kernel-16k's $config: no CONFIG_$o" >&2; exit 1; }
         done
+        grep -q '^CONFIG_SND_SOC_APPLE_MACAUDIO=[ym]$' "$config" ||
+            echo "::warning::kernel-16k has no CONFIG_SND_SOC_APPLE_MACAUDIO: no speakers"
     }
     # EL's kernel packages list /lib/modules.
     kernel_files() { rpm -ql kernel-16k-core | sed 's#^/lib/modules/#/usr/lib/modules/#'; }
