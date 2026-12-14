@@ -259,7 +259,7 @@ echo "$entry"
 fs_uuid="$(blkid -p -o value -s UUID "$PART")"
 [ "$(blkid -p -o value -s TYPE "$PART")" = ext4 ]
 grep -qiE "^options .*root=UUID=$fs_uuid( |$)" <<<"$entry"
-grep -qE '^options .*composefs=' <<<"$entry"
+grep -qE '^options .*composefs(\.digest)?=' <<<"$entry"
 for k in linux initrd; do
     f="$(sed -nE "s#^$k +/?##p" <<<"$entry")"
     case "$f" in EFI/Linux/*) ;; *) echo "$k $f: not under EFI/Linux"; exit 1 ;; esac
