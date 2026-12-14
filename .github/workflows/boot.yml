@@ -1,10 +1,10 @@
 name: boot
 
-# psboot-install-runtime (where an installer runs crates/bootc-method), for amd64 and arm64, and bootc installs through
-# it: the PS5's with psboot-ps5's ps5-install and the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at
-# the commit build/ps5/psboot-ps5.rev pins (the boot files are psboot-ps5's, from its psboot-ps5:<commit>); an asahi
-# image's in a Mac's free space with psboot-install, as psboot-asahi's psboot has it at the commit
-# build/asahi/psboot-asahi.rev pins (tests/asahi-install-test.sh).
+# psboot-install-runtime (where an installer runs crates/bootc-method), one index for amd64 and arm64, and bootc
+# installs through it: the PS5's with psboot-ps5's ps5-install and the psboot-ps5 command's tests from its
+# psboot-ps5:test-<commit>, at the commit build/ps5/psboot-ps5.rev pins (the boot files are psboot-ps5's, from its
+# psboot-ps5:<commit>); an asahi image's in a Mac's free space with psboot-install, as psboot-asahi's psboot has it at
+# the commit build/asahi/psboot-asahi.rev pins (tests/asahi-install-test.sh).
 
 on:
   push:
@@ -39,10 +39,9 @@ jobs:
     with:
       paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|build/asahi/psboot-asahi.rev|.github/workflows/boot.yml
 
-  # Tagged by its sources and base image, and src-<its sources> for images.yml; the arm64 build's tags end in -arm64
-  # (latest-arm64), so latest stays the PS5's. One manifest per architecture, no index: a catalog's list names its
-  # platform's by that manifest's digest, which an image store keeps as it is. Images name it by its manifest's
-  # digest, so a key's manifest is pushed once and stays.
+  # Each architecture's manifest, tagged <key>-<arch> by its sources and base images (pr-<n>-<arch> on a pull
+  # request), which stay: runtime-index makes them one index, and a tagged manifest is never pruned. Images name the
+  # runtime by digest, so a key's manifest is pushed once and stays.
   runtime:
     needs: changes
     if: >-
@@ -59,10 +58,15 @@ jobs:
         arch: [amd64, arm64]
     # Each architecture's build sets its own.
     outputs:
+      key_amd64: ${{ steps.r.outputs.key_amd64 }}
+      tag_amd64: ${{ steps.r.outputs.tag_amd64 }}
       ref_amd64: ${{ steps.r.outputs.ref_amd64 }}
       built_amd64: ${{ steps.r.outputs.built_amd64 }}
+      key_arm64: ${{ steps.r.outputs.key_arm64 }}
+      tag_arm64: ${{ steps.r.outputs.tag_arm64 }}
       ref_arm64: ${{ steps.r.outputs.ref_arm64 }}
       built_arm64: ${{ steps.r.outputs.built_arm64 }}
+      src: ${{ steps.r.outputs.src }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -81,33 +85,31 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-install-runtime"
-          # The tags' ending: none for amd64.
-          arch=
-          [ "$ARCH" = amd64 ] || arch="-$ARCH"
           # Its sources: runtime/ and the method's crate (as images.yml has them).
           sources="$(find runtime crates Cargo.toml Cargo.lock -type f | sort)"
+          # The base images' digests are their indexes', the same on either runner: one key for both.
           # shellcheck disable=SC2086 # one path per word
           key="$( (sed -n 's/^FROM \([^ ]*\).*/\1/p' runtime/Containerfile | while read -r b; do
-            skopeo inspect --format '{{.Digest}}' "docker://$b"; done; cat $sources) | sha256sum | cut -c1-12)$arch"
+            skopeo inspect --format '{{.Digest}}' "docker://$b"; done; cat $sources) | sha256sum | cut -c1-12)"
           # shellcheck disable=SC2086 # one path per word
-          src="src-$(cat $sources | sha256sum | cut -c1-12)$arch"
+          echo "src=src-$(cat $sources | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "key_$ARCH=$key" >> "$GITHUB_OUTPUT"
           # Each tag's manifest has its own time: the same build by its file.
           files() { skopeo inspect --raw "docker://$image:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
-          have="$(files "$key")"
+          have="$(files "$key-$ARCH")"
           # The manifest as the registry has it, by its digest.
           pinned() {
-            skopeo inspect --raw "docker://$1" > manifest.json
-            digest="sha256:$(sha256sum < manifest.json | cut -d' ' -f1)"
-            echo "ref_$ARCH=$image@$digest" >> "$GITHUB_OUTPUT"
+            digest="sha256:$(skopeo inspect --raw "docker://$image:$1" | sha256sum | cut -d' ' -f1)"
+            printf 'tag_%s=%s\nref_%s=%s\n' "$ARCH" "$1" "$ARCH" "$image@$digest" >> "$GITHUB_OUTPUT"
           }
           tag=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            [ -n "$have" ] || tag="pr-$PR$arch"
+            [ -n "$have" ] || tag="pr-$PR-$ARCH"
           elif [ -z "$have" ]; then
-            tag="$key"
+            tag="$key-$ARCH"
           fi
           if [ -z "$tag" ]; then
-            pinned "$image:$key"
+            pinned "$key-$ARCH"
           else
             sudo podman build -q -t localhost/psboot-install-runtime -f runtime/Containerfile .
             cid="$(sudo podman create localhost/psboot-install-runtime)"
@@ -119,23 +121,93 @@ jobs:
             echo "$GITHUB_TOKEN" | sudo env "$auth" podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
             sudo podman artifact add "$image:$tag" runtime.tar.zst
             sudo env "$auth" podman artifact push "$image:$tag"
-            pinned "$image:$tag"
+            pinned "$tag"
             echo "built_$ARCH=true" >> "$GITHUB_OUTPUT"
           fi
-          # latest and src are the key's manifest, never one of their own: the catalog names them by digest, and an
-          # untagged manifest is pruned. After a revert latest is the build reverted from.
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
-            for t in "latest$arch" "$src"; do
-              [ "$(skopeo inspect --raw "docker://$image:$t" 2>/dev/null | sha256sum)" != "$(sha256sum < manifest.json)" ] || continue
-              echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-              skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:$t"
-            done
-          fi
 
-  # Oldest first, at most 100 a run; once both builds are pushed, so the two never delete the same version.
-  runtime-prune:
+  # The runtime: an OCI index of the two manifests, amd64 first, tagged <key>, latest and src-<its sources> (pr-<n>
+  # on a pull request). latest and src are the key's index, never one of their own: the catalog names it by digest,
+  # and an untagged one is pruned. After a revert latest is the build reverted from. The same children make the same
+  # bytes, so every tag PUT has the same digest.
+  runtime-index:
     needs: runtime
-    if: needs.runtime.outputs.built_amd64 == 'true' || needs.runtime.outputs.built_arm64 == 'true'
+    runs-on: ubuntu-26.04
+    permissions:
+      packages: write
+    outputs:
+      ref: ${{ steps.i.outputs.ref }}
+      ref_amd64: ${{ needs.runtime.outputs.ref_amd64 }}
+      built_amd64: ${{ needs.runtime.outputs.built_amd64 }}
+      ref_arm64: ${{ needs.runtime.outputs.ref_arm64 }}
+      built_arm64: ${{ needs.runtime.outputs.built_arm64 }}
+    env:
+      PR: ${{ github.event.number }}
+      KEY: ${{ needs.runtime.outputs.key_amd64 }}
+      KEY_ARM64: ${{ needs.runtime.outputs.key_arm64 }}
+      SRC: ${{ needs.runtime.outputs.src }}
+      REF_AMD64: ${{ needs.runtime.outputs.ref_amd64 }}
+      REF_ARM64: ${{ needs.runtime.outputs.ref_arm64 }}
+      TAG_AMD64: ${{ needs.runtime.outputs.tag_amd64 }}
+      TAG_ARM64: ${{ needs.runtime.outputs.tag_arm64 }}
+    steps:
+      - name: Push the index
+        id: i
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          [ "$KEY" = "$KEY_ARM64" ] || { echo "::error::the builds' keys differ ($KEY, $KEY_ARM64): a base moved, run it again"; exit 1; }
+          repo="${GITHUB_REPOSITORY_OWNER,,}/psboot-install-runtime"
+          # A child's descriptor, by the bytes the registry serves.
+          desc() {
+            skopeo inspect --raw "docker://$2" > "$1.json"
+            jq -cS --arg a "$1" --arg d "sha256:$(sha256sum < "$1.json" | cut -d' ' -f1)" --argjson s "$(stat -c %s "$1.json")" \
+              '{mediaType: (.mediaType // "application/vnd.oci.image.manifest.v1+json"), digest: $d, size: $s,
+                platform: {architecture: $a, os: "linux"}} + if .artifactType then {artifactType} else {} end' "$1.json"
+          }
+          jq -jcSn --argjson a "$(desc amd64 "$REF_AMD64")" --argjson b "$(desc arm64 "$REF_ARM64")" \
+            '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: [$a, $b]}' > index.json
+          cat index.json && echo
+          digest="sha256:$(sha256sum < index.json | cut -d' ' -f1)"
+          tags="$KEY latest $SRC"
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || tags="pr-$PR"
+          token=
+          for t in $tags; do
+            [ "$(skopeo inspect --raw "docker://ghcr.io/$repo:$t" 2>/dev/null | sha256sum)" != "$(sha256sum < index.json)" ] || continue
+            [ -n "$token" ] || token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | curl -fsS -K - \
+              "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" | jq -r .token)"
+            put="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -fsS -K - -X PUT -o /dev/null -D - \
+              -H 'Content-Type: application/vnd.oci.image.index.v1+json' --data-binary @index.json \
+              "https://ghcr.io/v2/$repo/manifests/$t" | tr -d '\r' | sed -n 's/^docker-content-digest: *//Ip')"
+            [ "$put" = "$digest" ] || { echo "::error::ghcr.io/$repo:$t is ${put:-not pushed}, not $digest"; exit 1; }
+            echo "ghcr.io/$repo:$t $digest"
+          done
+          echo "ref=ghcr.io/$repo@$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Every tag is that index of the children their tags name
+        env:
+          REF: ${{ steps.i.outputs.ref }}
+        run: |
+          image="${REF%@*}"
+          tags="$KEY latest $SRC"
+          [ "$GITHUB_EVENT_NAME" != pull_request ] || tags="pr-$PR"
+          for t in $tags; do
+            skopeo inspect --raw "docker://$image:$t" > index.json
+            [ "sha256:$(sha256sum < index.json | cut -d' ' -f1)" = "${REF#*@}" ] || { echo "::error::$image:$t is not $REF"; exit 1; }
+          done
+          jq -e '.schemaVersion == 2 and .mediaType == "application/vnd.oci.image.index.v1+json" and
+            [.manifests[].platform | "\(.os)/\(.architecture)"] == ["linux/amd64", "linux/arm64"]' index.json
+          for a in amd64 arm64; do
+            tag="TAG_${a^^}"
+            skopeo inspect --raw "docker://$image:${!tag}" > child.json
+            jq -e --arg a "$a" --arg d "sha256:$(sha256sum < child.json | cut -d' ' -f1)" --argjson s "$(stat -c %s child.json)" \
+              '.manifests[] | select(.platform.architecture == $a) | .digest == $d and .size == $s' index.json
+          done
+
+  # Oldest first, at most 100 a run; once the index is pushed, so a manifest it no longer names is untagged by then.
+  # Its children keep their own tags (<key>-<arch>, pr-<n>-<arch>), so no child of a tagged index goes.
+  runtime-prune:
+    needs: runtime-index
+    if: needs.runtime-index.outputs.built_amd64 == 'true' || needs.runtime-index.outputs.built_arm64 == 'true'
     runs-on: ubuntu-26.04
     permissions:
       packages: write
@@ -155,10 +227,10 @@ jobs:
 
   # Also by hand: bump starts it on psboot-ps5-bump, whose runtime is main's.
   install:
-    needs: runtime
+    needs: runtime-index
     if: >-
       github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
-      needs.runtime.outputs.built_amd64 == 'true'
+      needs.runtime-index.outputs.built_amd64 == 'true'
     name: install (${{ matrix.backend }})
     runs-on: ubuntu-26.04
     permissions:
@@ -174,7 +246,7 @@ jobs:
       - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, converting an install, to a blank USB drive, or from an image store with no network
         env:
           BACKEND: ${{ matrix.backend }}
-          RUNTIME: ${{ needs.runtime.outputs.ref_amd64 }}
+          RUNTIME: ${{ needs.runtime-index.outputs.ref_amd64 }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools exfatprogs >/dev/null
@@ -405,10 +477,10 @@ jobs:
   # Install Linux… installs it there: ext4 on ostree through the arm64 runtime, psboot's ESP left alone; then removed
   # by it. The smallest asahi image, main's.
   install-asahi:
-    needs: runtime
+    needs: runtime-index
     if: >-
       github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' ||
-      needs.runtime.outputs.built_arm64 == 'true'
+      needs.runtime-index.outputs.built_arm64 == 'true'
     name: install (asahi)
     runs-on: ubuntu-26.04-arm
     permissions:
@@ -418,7 +490,9 @@ jobs:
 
       - name: psboot-install installs an asahi image in a Mac's free space through the arm64 runtime, and removes it
         env:
-          RUNTIME: ${{ needs.runtime.outputs.ref_arm64 }}
+          # The arm64 manifest, not the index: the pinned psboot-install takes linux/amd64 from any index. The index
+          # once psboot-asahi.rev pins a psboot whose psboot-install takes its own architecture.
+          RUNTIME: ${{ needs.runtime-index.outputs.ref_arm64 }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq podman dosfstools mtools gdisk >/dev/null
           # psboot-asahi's install.conf and psboot-install, psboot's psboot-install-aarch64 at the commit its
@@ -440,7 +514,7 @@ jobs:
   # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:
     if: ${{ !cancelled() }}
-    needs: [changes, runtime, runtime-prune, install, install-asahi]
+    needs: [changes, runtime, runtime-index, runtime-prune, install, install-asahi]
     runs-on: ubuntu-26.04
     steps:
       - env:
