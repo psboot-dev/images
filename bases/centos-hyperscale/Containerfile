@@ -1,7 +1,9 @@
 # CentOS Stream 10 with the CentOS Hyperscale SIG's repositories, spin release and kernel.
+# Each RUN leaves what bootc's image has nowhere else: /run and /tmp are tmpfs, and the kernel's files in /boot, logs,
+# caches and the machine's random seed go.
 FROM quay.io/centos-bootc/centos-bootc:stream10 AS centos-hyperscale
 
-RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
+RUN --mount=type=cache,target=/var/cache/dnf --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp <<'EOT'
 set -eux
 dnf -y install dnf-plugins-core epel-release centos-release-hyperscale centos-release-hyperscale-spin \
     centos-release-hyperscale-experimental centos-release-hyperscale-kernel
@@ -18,7 +20,8 @@ kver="$(ls /usr/lib/modules)"
 [ -f "/usr/lib/modules/$kver/initramfs.img" ] ||
     dracut --no-hostonly --reproducible --kver "$kver" -f "/usr/lib/modules/$kver/initramfs.img"
 dnf clean all
-rm -rf /var/log/dnf* /var/lib/dnf
+rm -rf /boot/* /var/lib/dnf /var/lib/systemd/random-seed /var/lib/systemd/catalog/database
+find /var/log /var/cache -path /var/cache/dnf -prune -o -type f -exec rm -f {} +
 EOT
 
 LABEL containers.bootc=1
@@ -28,29 +31,31 @@ RUN bootc container lint
 # components/desktop-environments.xml): DesktopCommon, then GNOME-Desktop or KDE-Desktop. EL 10 has
 # no gnome-apps group.
 FROM centos-hyperscale AS _desktop
-RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
+RUN --mount=type=cache,target=/var/cache/dnf --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp <<'EOT'
 set -eux
 dnf -y install centos-backgrounds mesa-dri-drivers mesa-vulkan-drivers plymouth-system-theme \
     @desktop-accessibility @internet-browser @input-methods @fonts @multimedia @networkmanager-submodules \
     @hardware-support @print-client @guest-desktop-agents @standard
 systemctl set-default graphical.target
 dnf clean all
-rm -rf /var/log/dnf* /var/lib/dnf
+rm -rf /boot/* /var/lib/dnf /var/lib/systemd/random-seed /var/lib/systemd/catalog/database
+find /var/log /var/cache -path /var/cache/dnf -prune -o -type f -exec rm -f {} +
 EOT
 
 FROM _desktop AS centos-hyperscale-gnome
-RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
+RUN --mount=type=cache,target=/var/cache/dnf --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp <<'EOT'
 set -eux
 dnf -y install @gnome-desktop @workstation-product
 systemctl enable gdm
 dnf clean all
-rm -rf /var/log/dnf* /var/lib/dnf
+rm -rf /boot/* /var/lib/dnf /var/lib/systemd/random-seed /var/lib/systemd/catalog/database
+find /var/log /var/cache -path /var/cache/dnf -prune -o -type f -exec rm -f {} +
 EOT
 RUN bootc container lint
 
 # Off for now (bases.yml builds no _ stage): EPEL 10.4's Plasma 6.7.5 still wants Qt 6.10 after Qt 6.11 came in.
 FROM _desktop AS _centos-hyperscale-kde
-RUN --mount=type=cache,target=/var/cache/dnf <<'EOT'
+RUN --mount=type=cache,target=/var/cache/dnf --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp <<'EOT'
 set -eux
 dnf -y install --exclude=gnome-disk-utility,system-config-printer \
     @kde-desktop @kde-apps @kde-media @kde-spin-initial-setup fuse3
@@ -58,6 +63,7 @@ for dm in plasmalogin sddm; do
     if [ -e "/usr/lib/systemd/system/$dm.service" ]; then systemctl enable "$dm"; break; fi
 done
 dnf clean all
-rm -rf /var/log/dnf* /var/lib/dnf
+rm -rf /boot/* /var/lib/dnf /var/lib/systemd/random-seed /var/lib/systemd/catalog/database
+find /var/log /var/cache -path /var/cache/dnf -prune -o -type f -exec rm -f {} +
 EOT
 RUN bootc container lint
