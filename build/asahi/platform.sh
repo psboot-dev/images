@@ -19,24 +19,61 @@ includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery updat
 EOF
 }
 
-# Mesa with the Asahi GPU driver from the SIG's copr (EL's has none): kept in the image for a desktop layered on
-# later, upgraded if the base has it, and taken out again if that fails. Only what its current build makes: older
-# builds' va, vdpau and xatracker drivers are still there and want their own mesa-filesystem.
-el_asahi_mesa() {
-    local repo=/etc/yum.repos.d/hyperscale-asahi-mesa.repo mesa
-    cat > "$repo" <<EOF
+# The SIG's copr, kept in the image: Mesa with the Asahi GPU driver (EL's has none), and for KERNEL=hyperscale its
+# kernel-16k. Only what the current builds make: older builds' va, vdpau and xatracker drivers are still there and
+# want their own mesa-filesystem.
+el_asahi_copr() {
+    local pkgs="mesa-dri-drivers mesa-filesystem mesa-libEGL* mesa-libGL* mesa-libgbm* mesa-vulkan-drivers"
+    [ "${KERNEL:-}" != hyperscale ] || pkgs+=" kernel-16k kernel-16k-core kernel-16k-modules kernel-16k-modules-core"
+    cat > /etc/yum.repos.d/hyperscale-asahi-copr.repo <<EOF
 [copr:copr.fedorainfracloud.org:group_centoshyperscale:asahi]
-name=CentOS Hyperscale Asahi copr: Mesa
+name=CentOS Hyperscale Asahi copr
 baseurl=https://download.copr.fedorainfracloud.org/results/@centoshyperscale/asahi/epel-${VERSION_ID%%.*}-\$basearch/
 gpgcheck=1
 gpgkey=https://download.copr.fedorainfracloud.org/results/@centoshyperscale/asahi/pubkey.gpg
 priority=50
-includepkgs=mesa-dri-drivers mesa-filesystem mesa-libEGL* mesa-libGL* mesa-libgbm* mesa-vulkan-drivers
+includepkgs=$pkgs
 EOF
-    mapfile -t mesa < <(rpm -qa --qf '%{NAME}\n' 'mesa-*')
-    [ ${#mesa[@]} -eq 0 ] || dnf -y upgrade "${mesa[@]}" ||
-        { echo "::warning::the copr's Mesa does not install on ${ID:-} ${VERSION_ID:-}"; rm -f "$repo"; }
 }
+
+# Mesa upgraded from the copr if the base has it; the copr is taken out again if that fails.
+el_asahi_mesa() {
+    local mesa
+    el_asahi_copr
+    mapfile -t mesa < <(rpm -qa --qf '%{NAME}\n' 'mesa-*')
+    [ ${#mesa[@]} -eq 0 ] || dnf -y upgrade "${mesa[@]}" || {
+        echo "::warning::the copr's Mesa does not install on ${ID:-} ${VERSION_ID:-}"
+        rm -f /etc/yum.repos.d/hyperscale-asahi-copr.repo
+    }
+}
+
+# KERNEL=hyperscale (images.json): the SIG copr's kernel-16k in place of the base's kernel and asahi-kernel's.
+if [ "${KERNEL:-}" = hyperscale ]; then
+    install_kernel() {
+        local old providers config o re
+        . /etc/os-release
+        el_asahi_copr
+        mapfile -t old < <(rpm -qa --qf '%{NAME}\n' 'kernel*' |
+            grep -Ex 'kernel(-64k)?(-core|-modules(-[a-z]+)?|-uki-virt(-addons)?)?' || true)
+        # As in build/family-rpm.sh: EL10 aarch64's devicetree plugin fails without /boot/dtb on erase.
+        mkdir -p /etc/kernel/install.d
+        ln -sf /dev/null /etc/kernel/install.d/10-devicetree.install
+        dnf -y install kernel-16k
+        [ ${#old[@]} -eq 0 ] || dnf -y --setopt=protect_running_kernel=False remove "${old[@]}"
+        rm /etc/kernel/install.d/10-devicetree.install
+        providers="$(rpm -q --whatprovides kernel-uname-r --qf '%{NAME}\n' | sort -u)"
+        [ "$providers" = kernel-16k-core ] ||
+            { echo "kernel-uname-r is provided by: $providers" >&2; exit 1; }
+        # What the Macs and psboot-asahi need, as kernel/asahi/asahi.config has it.
+        config="$(rpm -ql kernel-16k-core | grep '^/usr/lib/modules/[^/]*/config$')"
+        for o in ARCH_APPLE=y ARM64_16K_PAGES=y EFI_ZBOOT=y KEXEC_FILE=y NVME_APPLE DRM_ASAHI APPLE_DOCKCHANNEL \
+            HID_DOCKCHANNEL SND_SOC_APPLE_MACAUDIO; do
+            case $o in *=*) re="^CONFIG_$o\$" ;; *) re="^CONFIG_$o=[ym]\$" ;; esac
+            grep -q "$re" "$config" || { echo "kernel-16k's $config: no CONFIG_$o" >&2; exit 1; }
+        done
+    }
+    kernel_files() { rpm -ql kernel-16k-core; }
+fi
 
 # psboot_asahi_boot <dir>: psboot-asahi's update-m1n1/ files at psboot-asahi.rev's commit there
 # (ghcr.io/<owner>/psboot-asahi, each checked against its digest), and update-m1n1 set to take them.
@@ -140,5 +177,7 @@ platform_setup() {
     # shellcheck disable=SC2034 # read by build.sh
     DRACUT_ARGS=()
     # shellcheck disable=SC2034
-    INITRAMFS_FILES=("usr/lib/modules/$KVER/kernel/drivers/nvme/host/nvme-apple.ko.*" usr/share/asahi-scripts/functions.sh)
+    INITRAMFS_FILES=(usr/share/asahi-scripts/functions.sh)
+    grep -q '/nvme-apple\.ko$' "/usr/lib/modules/$KVER/modules.builtin" 2>/dev/null ||
+        INITRAMFS_FILES+=("usr/lib/modules/$KVER/kernel/drivers/nvme/host/nvme-apple.ko.*")
 }

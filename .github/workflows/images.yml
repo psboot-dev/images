@@ -78,8 +78,9 @@ jobs:
           fi
           echo "parallel=$parallel" >> "$GITHUB_OUTPUT"
 
-          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel). The payload lists the ps5 ones too. An image's tag is its
-          # base's (bazzite:stable -> ps5-bazzite:stable).
+          # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel); hyperscale = the Hyperscale SIG copr's, no kernel image
+          # (build/asahi/platform.sh). The payload lists the ps5 ones too. An image's tag is its base's
+          # (bazzite:stable -> ps5-bazzite:stable).
           up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
           variants="$(jq -c --arg k "$KERNEL_TAG" "$up"'[to_entries[] | .key as $p | .value.images[] | . + {platform: $p,
             tag: (up as $t | if $k == "" then $t elif $t == "latest" then $k else "\($t)-\($k)" end)}]' .github/images.json)"
@@ -285,8 +286,12 @@ jobs:
             base=localhost/base
           fi
           kernel="ghcr.io/$owner/$PLATFORM-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
+          # hyperscale: build/asahi/platform.sh installs the kernel from a repository, and the build mounts nothing.
+          if [ "$KERNEL" = hyperscale ]; then
+            tar -cf - -T /dev/null | sudo podman import - localhost/no-kernel
+            kernel=localhost/no-kernel
           # A new kernel flavor has no image until kernel has run on main.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ] &&
              ! sudo skopeo inspect --raw "docker://$kernel" >/dev/null 2>&1; then
             echo "::warning::$kernel does not exist yet; building on $PLATFORM-kernel"
             kernel="ghcr.io/$owner/$PLATFORM-kernel:latest"
@@ -309,6 +314,7 @@ jobs:
             --build-arg BASE_IMAGE="$base" \
             --build-arg KERNEL_IMAGE="$kernel" \
             --build-arg PLATFORM="$PLATFORM" \
+            --build-arg KERNEL="$KERNEL" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.title=$PLATFORM-$NAME" \
             --label "dev.psboot.images.base=$BASE" \
@@ -318,7 +324,15 @@ jobs:
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           PLATFORM: ${{ matrix.platform }}
+          KERNEL: ${{ matrix.kernel }}
         run: |
+          # The repository's kernel, the only one; no pin keeps the base's own out.
+          if [ "$KERNEL" = hyperscale ]; then
+            sudo podman run --rm "$IMAGE:latest" bash -ec '
+              rpm -q kernel-16k kernel-16k-core kernel-16k-modules
+              [ "$(rpm -q --whatprovides kernel-uname-r --qf "%{NAME}\n" | sort -u)" = kernel-16k-core ]'
+            exit 0
+          fi
           if sudo podman run --rm "$IMAGE:latest" test -x /usr/bin/pacman; then
             sudo podman run --rm "$IMAGE:latest" pacman -Q linux-ps5
             # The stock kernel must be refused: pacman asks whether to

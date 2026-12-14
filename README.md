@@ -228,9 +228,10 @@ the ESP; on Debian in `asahi-scripts`), `speakersafetyd`, and where they install
 `asahi-battery` and `update-m1n1` (both in `asahi-scripts` on Debian). Debian's Mesa has the Asahi GPU driver
 from backports on: apt is pinned to take Mesa from there (`/etc/apt/preferences.d/psboot-asahi-mesa`), so a
 desktop installed on the image, which has no Mesa, gets it. EL takes Mesa with the driver from the CentOS
-Hyperscale SIG's `@centoshyperscale/asahi` copr, which stays enabled for its Mesa packages only
-(`/etc/yum.repos.d/hyperscale-asahi-mesa.repo`). `update-m1n1` is set to make the ESP's
-`m1n1/boot.bin` of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
+Hyperscale SIG's `@centoshyperscale/asahi` copr, which stays enabled for those packages only
+(`/etc/yum.repos.d/hyperscale-asahi-copr.repo`); the `centos-hyperscale` images (`"kernel": "hyperscale"` in
+`.github/images.json`) also take its `kernel-16k` from there, in place of `asahi-kernel`'s. `update-m1n1` is set
+to make the ESP's `m1n1/boot.bin` of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
 [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)) and the image's device trees. Nothing
 runs it on an upgrade: after one that changed the kernel or that commit, run `sudo update-m1n1` and
 reboot.

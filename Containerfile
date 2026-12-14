@@ -10,6 +10,8 @@ COPY build /
 FROM ${BASE_IMAGE}
 # build/<platform>/
 ARG PLATFORM=ps5
+# images.json's kernel: a flavor of <platform>-kernel, or one build/<platform>/platform.sh takes from a repository.
+ARG KERNEL=
 RUN --mount=type=bind,from=ctx,src=/,dst=/ctx \
     --mount=type=bind,from=kernel,src=/,dst=/ctx-kernel \
     --mount=type=tmpfs,dst=/run \
