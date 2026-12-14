@@ -220,7 +220,7 @@ echo "=== an asahi image on ext4 on ostree in a Mac's free space by psboot-insta
 
 # composefs, its boot files on psboot's ESP. The ESP's files: "SHA-256  path" of each, sorted by path.
 esp_files() {
-    local d="$W/esp-$1"
+    local d="$W/esp-$1.d"
     mkdir "$d"
     mcopy -s -i "${LOOP}p3" '::/*' "$d/"
     (cd "$d" && find . -type f -printf '%P\n' | LC_ALL=C sort | while read -r f; do sha256sum -- "$f"; done)
@@ -252,7 +252,7 @@ contents 1 2 5 | diff <(sed -n '1,2p;4p' "$W/contents") -
 esp_files composefs >"$W/esp-composefs"
 cat "$W/esp-composefs"
 diff "$W/esp-files" <(grep -vE '  (loader/entries/[^/]*\.conf|EFI/Linux/.*)$' "$W/esp-composefs")
-conf=("$W"/esp-composefs/loader/entries/*.conf)
+conf=("$W"/esp-composefs.d/loader/entries/*.conf)
 [ ${#conf[@]} = 1 ] && [ -f "${conf[0]}" ]
 entry="$(cat "${conf[0]}")"
 echo "$entry"
@@ -263,7 +263,7 @@ grep -qE '^options .*composefs=' <<<"$entry"
 for k in linux initrd; do
     f="$(sed -nE "s#^$k +/?##p" <<<"$entry")"
     case "$f" in EFI/Linux/*) ;; *) echo "$k $f: not under EFI/Linux"; exit 1 ;; esac
-    [ -s "$W/esp-composefs/$f" ]
+    [ -s "$W/esp-composefs.d/$f" ]
 done
 grep -qF "${LOOP}p3: composefs on its ESP beside psboot's files" "$W/install.log"
 
@@ -285,7 +285,7 @@ kernel_view
 "$BIN" --config "$CONF" remove "${LOOP#/dev/}" 4 --name "$NAME" --esp "${LOOP}p3" -y </dev/null
 udevadm settle 2>/dev/null || sleep 1
 esp_files removed | diff "$W/esp-files" -
-find "$W/esp-removed" -mindepth 1 -type d -empty -printf 'left empty on the ESP: %P\n'
+find "$W/esp-removed.d" -mindepth 1 -type d -empty -printf 'left empty on the ESP: %P\n'
 entries | diff "$W/entries" -
 header | diff "$W/header" -
 verify
