@@ -50,7 +50,7 @@ el_asahi_mesa() {
 # KERNEL=hyperscale (images.json): the SIG copr's kernel-16k in place of the base's kernel and asahi-kernel's.
 if [ "${KERNEL:-}" = hyperscale ]; then
     install_kernel() {
-        local old providers config o re
+        local old providers config o mod modprobe
         . /etc/os-release
         el_asahi_copr
         mapfile -t old < <(rpm -qa --qf '%{NAME}\n' 'kernel*' |
@@ -64,14 +64,30 @@ if [ "${KERNEL:-}" = hyperscale ]; then
         providers="$(rpm -q --whatprovides kernel-uname-r --qf '%{NAME}\n' | sort -u)"
         [ "$providers" = kernel-16k-core ] ||
             { echo "kernel-uname-r is provided by: $providers" >&2; exit 1; }
-        # What the Macs and psboot-asahi need, as kernel/asahi/asahi.config has it; without the speakers' driver
-        # (macaudio) the image still boots.
+        # What the Macs and psboot-asahi need, as kernel/asahi/asahi.config has it, and what rhel values once turned
+        # off under the SIG's own Apple options: the keyboards and trackpads (M1 SPI, M2 and later MTP), USB-C, the
+        # RTC, Wi-Fi, composefs. OPTION:module is built in, or that module is in the packages installed here (rhel
+        # splits modules over five); without the speakers' driver (macaudio) the image still boots.
         config="$(kernel_files | grep '^/usr/lib/modules/[^/]*/config$')"
-        for o in ARCH_APPLE=y ARM64_16K_PAGES=y EFI_ZBOOT=y KEXEC_FILE=y NVME_APPLE DRM_ASAHI APPLE_DOCKCHANNEL \
-            HID_DOCKCHANNEL; do
-            case $o in *=*) re="^CONFIG_$o\$" ;; *) re="^CONFIG_$o=[ym]\$" ;; esac
-            grep -q "$re" "$config" || { echo "kernel-16k's $config: no CONFIG_$o" >&2; exit 1; }
+        for o in ARCH_APPLE=y ARM64_16K_PAGES=y EFI_ZBOOT=y KEXEC_FILE=y NVME_APPLE:nvme-apple DRM_ASAHI:asahi \
+            APPLE_DOCKCHANNEL:apple-dockchannel HID_DOCKCHANNEL:dockchannel-hid APPLE_RTKIT_HELPER:apple-rtkit-helper \
+            SPI_APPLE:spi-apple SPI_HID_APPLE_OF:spi-hid-apple-of USB_DWC3_APPLE:dwc3-apple TYPEC_TPS6598X:tps6598x \
+            SPMI_APPLE:spmi-apple-controller NVMEM_APPLE_SPMI:apple_nvmem_spmi RTC_DRV_MACSMC:rtc-macsmc \
+            BRCMFMAC:brcmfmac EROFS_FS:erofs OVERLAY_FS:overlay; do
+            case $o in
+                *=*) grep -qx "CONFIG_$o" "$config" || { echo "kernel-16k's $config: no CONFIG_$o" >&2; exit 1; } ;;
+                *)
+                    mod="${o#*:}" o="${o%%:*}"
+                    grep -qx "CONFIG_$o=y" "$config" && continue
+                    grep -qx "CONFIG_$o=m" "$config" || { echo "kernel-16k's $config: no CONFIG_$o" >&2; exit 1; }
+                    find "${config%/config}" -name "$mod.ko*" | grep -q . ||
+                        { echo "CONFIG_$o=m, and no $mod.ko in the kernel-16k packages installed" >&2; exit 1; } ;;
+            esac
         done
+        # The kernel loads modules on demand (composefs' erofs and overlay in the initramfs) with this program.
+        modprobe="$(sed -n 's/^CONFIG_MODPROBE_PATH="\(.*\)"$/\1/p' "$config")"
+        [ -x "$modprobe" ] ||
+            { echo "kernel-16k's CONFIG_MODPROBE_PATH \"$modprobe\" is not a program here" >&2; exit 1; }
         grep -q '^CONFIG_SND_SOC_APPLE_MACAUDIO=[ym]$' "$config" ||
             echo "::warning::kernel-16k has no CONFIG_SND_SOC_APPLE_MACAUDIO: no speakers"
     }
