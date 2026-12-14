@@ -100,17 +100,13 @@ jobs:
             digest="sha256:$(sha256sum < manifest.json | cut -d' ' -f1)"
             echo "ref_$ARCH=$image@$digest" >> "$GITHUB_OUTPUT"
           }
-          tags=
+          tag=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            [ -n "$have" ] || tags="pr-$PR$arch"
+            [ -n "$have" ] || tag="pr-$PR$arch"
           elif [ -z "$have" ]; then
-            tags="$key latest$arch"
-          elif [ "$have" != "$(files "latest$arch")" ]; then
-            # After a revert latest is the build reverted from: the key's manifest again.
-            echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:latest$arch"
+            tag="$key"
           fi
-          if [ -z "$tags" ]; then
+          if [ -z "$tag" ]; then
             pinned "$image:$key"
           else
             sudo podman build -q -t localhost/ps5-install-runtime -f runtime/Containerfile .
@@ -121,17 +117,19 @@ jobs:
             # Root's own auth file: skopeo, run as the runner, cannot read one root wrote.
             auth="REGISTRY_AUTH_FILE=$RUNNER_TEMP/root-auth.json"
             echo "$GITHUB_TOKEN" | sudo env "$auth" podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            for t in $tags; do
-              sudo podman artifact add "$image:$t" runtime.tar.zst
-              sudo env "$auth" podman artifact push "$image:$t"
-            done
-            pinned "$image:${tags%% *}"
+            sudo podman artifact add "$image:$tag" runtime.tar.zst
+            sudo env "$auth" podman artifact push "$image:$tag"
+            pinned "$image:$tag"
             echo "built_$ARCH=true" >> "$GITHUB_OUTPUT"
           fi
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] &&
-             [ "$(skopeo inspect --raw "docker://$image:$src" 2>/dev/null | sha256sum)" != "$(sha256sum < manifest.json)" ]; then
-            echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:$src"
+          # latest and src are the key's manifest, never one of their own: the catalog names them by digest, and an
+          # untagged manifest is pruned. After a revert latest is the build reverted from.
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            for t in "latest$arch" "$src"; do
+              [ "$(skopeo inspect --raw "docker://$image:$t" 2>/dev/null | sha256sum)" != "$(sha256sum < manifest.json)" ] || continue
+              echo "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+              skopeo copy --preserve-digests "docker://$image:$key" "docker://$image:$t"
+            done
           fi
 
   # Oldest first, at most 100 a run; once both builds are pushed, so the two never delete the same version.
