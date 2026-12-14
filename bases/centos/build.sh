@@ -25,11 +25,12 @@ case $1 in
         ;;
     # The desktops as the Hyperscale spin's KIWI descriptions build them (releng/kiwi-descriptions, c10s,
     # components/desktop-environments.xml): DesktopCommon, then GNOME-Desktop or KDE-Desktop. EL 10 has no
-    # gnome-apps group.
+    # gnome-apps group, and desktop-accessibility is EPEL's, which plain CentOS goes without.
     desktop)
-        dnf -y install centos-backgrounds mesa-dri-drivers mesa-vulkan-drivers plymouth-system-theme \
-            @desktop-accessibility @internet-browser @input-methods @fonts @multimedia @networkmanager-submodules \
-            @hardware-support @print-client @guest-desktop-agents @standard
+        groups=(@internet-browser @input-methods @fonts @multimedia @networkmanager-submodules @hardware-support
+            @print-client @guest-desktop-agents @standard)
+        ! rpm -q epel-release >/dev/null || groups+=(@desktop-accessibility)
+        dnf -y install centos-backgrounds mesa-dri-drivers mesa-vulkan-drivers plymouth-system-theme "${groups[@]}"
         systemctl set-default graphical.target
         ;;
     gnome)
