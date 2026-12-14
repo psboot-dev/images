@@ -1,15 +1,11 @@
 name: bases
 
 # Base images made here: each `FROM ... AS <name>` stage of bases/<dir>/Containerfile becomes
-# ghcr.io/<owner>/<name>-bootc:<tag> for amd64 and arm64. images builds entries on them; a pull request's
-# images build makes its base from bases/ itself.
+# ghcr.io/<owner>/<name>-bootc:<tag> for amd64 and arm64. On main images runs this first, nightly and after a push
+# that changes it, and builds the entries on them after; a pull request's images build makes its base itself.
 
 on:
-  schedule:
-    - cron: "0 0 * * *"
-  push:
-    branches: [main]
-    paths: [bases/**, .github/workflows/bases.yml]
+  workflow_call:
   pull_request:
     paths: [bases/**, .github/workflows/bases.yml]
   workflow_dispatch:

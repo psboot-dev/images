@@ -128,10 +128,10 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
   `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), and `psboot_ps5` builds the
   `ps5` images with another `psboot-ps5`'s `rootfs.tar`, pushed only with `kernel_tag`.
-- [`bases`](.github/workflows/bases.yml): daily, on pushes to main that touch [`bases/`](bases), on
-  pull requests (build only), by hand. Builds each base for amd64 and arm64, pushes `:<tag>-<arch>`, then
-  the `:<tag>` and `:<tag>-<YYYYMMDD>` manifest, signed. images builds on a base from `bases/` itself on
-  pull requests, and until the base is on ghcr.io.
+- [`bases`](.github/workflows/bases.yml): run by images on main before its images, after the nightly kernel
+  run and after a push that changes [`bases/`](bases); on pull requests (build only), by hand. Builds each base
+  for amd64 and arm64, pushes `:<tag>-<arch>`, then the `:<tag>` and `:<tag>-<YYYYMMDD>` manifest, signed.
+  images builds on a base from `bases/` itself on a pull request that changes it, and until it is on ghcr.io.
 - [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
   after the boot and images workflows on main, by hand. Publishes the catalog and its page.
 - [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds

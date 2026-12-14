@@ -20,6 +20,8 @@ on:
       - "build/**"
       - ".github/images.json"
       - ".github/workflows/images.yml"
+      - "bases/**"
+      - ".github/workflows/bases.yml"
   workflow_dispatch:
     inputs:
       patches_ref:
