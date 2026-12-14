@@ -253,7 +253,7 @@ jobs:
       - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, converting an install, to a blank USB drive, or from an image store with no network
         env:
           BACKEND: ${{ matrix.backend }}
-          RUNTIME: ${{ needs.runtime-index.outputs.ref_amd64 }}
+          RUNTIME: ${{ needs.runtime-index.outputs.ref }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools exfatprogs >/dev/null
@@ -371,8 +371,18 @@ jobs:
               l="${l%/}"
               case "${l##*/}" in
               runtime-*)
-                  ref="$RUNTIME"
                   [ ! -e "$l/catalog.json" ]
+                  # By its index's digest: the index, this machine's manifest and its layer, each the bytes its digest
+                  # names, and the index as the registry has it.
+                  blob() { echo "$l/blobs/sha256/${1#sha256:}"; }
+                  check() { [ "sha256:$(sha256sum < "$(blob "$1")" | cut -d' ' -f1)" = "$1" ]; }
+                  check "${RUNTIME#*@}"
+                  cmp "$(blob "${RUNTIME#*@}")" <(skopeo inspect --raw "docker://$RUNTIME")
+                  m="$(jq -r '.manifests[] | select(.platform.architecture == "amd64") | .digest' "$(blob "${RUNTIME#*@}")")"
+                  check "$m"
+                  for b in $(jq -r '.layers[].digest' "$(blob "$m")"); do check "$b"; done
+                  layouts=$((layouts + 1))
+                  continue
                   ;;
               *)
                   ref="${IMAGE%:*}@$digest"
@@ -497,9 +507,7 @@ jobs:
 
       - name: psboot-install installs an asahi image in a Mac's free space through the arm64 runtime, and removes it
         env:
-          # The arm64 manifest, not the index: the pinned psboot-install takes linux/amd64 from any index. The index
-          # once psboot-asahi.rev pins a psboot whose psboot-install takes its own architecture.
-          RUNTIME: ${{ needs.runtime-index.outputs.ref_arm64 }}
+          RUNTIME: ${{ needs.runtime-index.outputs.ref }}
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq podman dosfstools mtools gdisk >/dev/null
           # psboot-asahi's install.conf and psboot-install, psboot's psboot-install-aarch64 at the commit its
