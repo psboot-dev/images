@@ -6,7 +6,9 @@
 # kernel's partitions, every other byte of the disk and the ESP's files are checked; the root gets its file system
 # and label, a boot entry in its /boot with root=UUID= and the image's kernel, and follows the registry's image.
 # Then `psboot-install remove` takes the partition out again: the table and the kernel's are as before. composefs,
-# which keeps its boot files on an ESP, is refused with nothing written.
+# which keeps its boot files on psboot's ESP, is refused with nothing written while the settings name no ESP; with
+# esp= it makes the one partition, its entry and kernel go on that ESP beside psboot's files, which stay byte for
+# byte, a second one is refused there, and `remove --esp` leaves the ESP's files and the table as they were.
 # Usage: sudo tests/asahi-install-test.sh <psboot-install> <install.conf> <runtime: ghcr.io/<owner>/psboot-install-runtime@sha256:...> <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
@@ -115,16 +117,19 @@ kernel_view
 
 # psboot's "Install Linux…" settings for this disk; the network is up already.
 net="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
+# install BACKEND [SETTING...]: the label and size are $label and $gib.
+label=$LABEL
+gib=$SIZE_GIB
 install() {
     printf '%s\n' "image=$IMAGE" target=free "drive=${LOOP#/dev/}" "drive_size=$(blockdev --getsize64 "$LOOP")" \
-        "size_gib=$SIZE_GIB" "label=$LABEL" filesystem=ext4 "backend=$1" "runtime=$RUNTIME" >"$W/settings"
-    "$BIN" --config "$CONF" auto "LABEL=$LABEL" --settings "$W/settings" --net "${net:-lo}" </dev/null 2>&1 |
+        "size_gib=$gib" "label=$label" filesystem=ext4 "backend=$1" "runtime=$RUNTIME" "${@:2}" >"$W/settings"
+    "$BIN" --config "$CONF" auto "LABEL=$label" --settings "$W/settings" --net "${net:-lo}" </dev/null 2>&1 |
         tee "$W/install.log"
 }
 
-# The control: composefs is refused before anything is written.
+# The control: composefs is refused before anything is written while the settings name no ESP.
 if install composefs; then exit 1; fi
-grep -q 'installed with ostree only' "$W/install.log"
+grep -q 'and the settings name none (esp=)' "$W/install.log"
 cmp "$W/before.img" "$W/disk.img"
 kernel_view
 
@@ -212,3 +217,81 @@ same 0 $((first * S))
 same $(((first + size) * S))
 contents 1 2 3 4 | diff "$W/contents" -
 echo "=== an asahi image on ext4 on ostree in a Mac's free space by psboot-install, and removed again, ok ==="
+
+# composefs, its boot files on psboot's ESP. The ESP's files: "SHA-256  path" of each, sorted by path.
+esp_files() {
+    local d="$W/esp-$1"
+    mkdir "$d"
+    mcopy -s -i "${LOOP}p3" '::/*' "$d/"
+    (cd "$d" && find . -type f -printf '%P\n' | LC_ALL=C sort | while read -r f; do sha256sum -- "$f"; done)
+}
+(cd "$W/esp" && find . -type f -printf '%P\n' | LC_ALL=C sort | while read -r f; do sha256sum -- "$f"; done) \
+    >"$W/esp-files"
+esp_start="$(field start "$(sed -n 3p "$W/entries")")"
+install composefs "esp=${LOOP}p3"
+[ ! -e /run/psboot-install-runtime ]
+udevadm settle 2>/dev/null || sleep 1
+# One new partition, where the ostree root was; nothing else on the disk changes but the ESP's files.
+entries | tee "$W/now"
+header | diff "$W/header" -
+[ "$(wc -l <"$W/now")" = 5 ]
+diff <(sed -n '1,3p' "$W/entries") <(sed -n '1,3p' "$W/now")
+diff <(sed -n '4s/^4 /5 /p' "$W/entries") <(sed -n '5p' "$W/now")
+root="$(sed -n '4p' "$W/now")"
+[ "$(field start "$root")" = "$first" ] && [ "$(field size "$root")" = "$size" ]
+[ "$(field name "$root")" = "$NAME" ]
+verify
+kernel_view
+same 0 "$S"
+same $(($(lba first-lba) * S)) $((esp_start * S))
+same $((esp_end * S)) $((first * S))
+same $(((first + size) * S)) $(($(lba last-lba) * S + S))
+contents 1 2 5 | diff <(sed -n '1,2p;4p' "$W/contents") -
+[ "$(blkid -p -o value -s LABEL "${LOOP}p3")" = PSBOOT ]
+# psboot's files byte for byte; the new ones only the entry and its kernel's, no loader.conf and no loader.
+esp_files composefs >"$W/esp-composefs"
+cat "$W/esp-composefs"
+diff "$W/esp-files" <(grep -vE '  (loader/entries/[^/]*\.conf|EFI/Linux/.*)$' "$W/esp-composefs")
+conf=("$W"/esp-composefs/loader/entries/*.conf)
+[ ${#conf[@]} = 1 ] && [ -f "${conf[0]}" ]
+entry="$(cat "${conf[0]}")"
+echo "$entry"
+fs_uuid="$(blkid -p -o value -s UUID "$PART")"
+[ "$(blkid -p -o value -s TYPE "$PART")" = ext4 ]
+grep -qiE "^options .*root=UUID=$fs_uuid( |$)" <<<"$entry"
+grep -qE '^options .*composefs=' <<<"$entry"
+for k in linux initrd; do
+    f="$(sed -nE "s#^$k +/?##p" <<<"$entry")"
+    case "$f" in EFI/Linux/*) ;; *) echo "$k $f: not under EFI/Linux"; exit 1 ;; esac
+    [ -s "$W/esp-composefs/$f" ]
+done
+grep -qF "${LOOP}p3: composefs on its ESP beside psboot's files" "$W/install.log"
+
+# A second composefs system on the same ESP is refused, nothing written.
+sync
+cp --sparse=always "$W/disk.img" "$W/one.img"
+(
+    label=second gib=4
+    if install composefs "esp=${LOOP}p3"; then exit 1; fi
+)
+grep -q 'one composefs system per ESP' "$W/install.log"
+sync
+cmp "$W/one.img" "$W/disk.img"
+rm -f "$W/one.img"
+entries | diff "$W/now" -
+kernel_view
+
+# Removed with its entry and kernel: the ESP's files, the table and the kernel's as before.
+"$BIN" --config "$CONF" remove "${LOOP#/dev/}" 4 --name "$NAME" --esp "${LOOP}p3" -y </dev/null
+udevadm settle 2>/dev/null || sleep 1
+esp_files removed | diff "$W/esp-files" -
+find "$W/esp-removed" -mindepth 1 -type d -empty -printf 'left empty on the ESP: %P\n'
+entries | diff "$W/entries" -
+header | diff "$W/header" -
+verify
+kernel_view
+same 0 $((esp_start * S))
+same $((esp_end * S)) $((first * S))
+same $(((first + size) * S))
+contents 1 2 4 | diff <(sed -n '1,2p;4p' "$W/contents") -
+echo "=== an asahi image on ext4 on composefs beside psboot on its ESP, and removed again, ok ==="
