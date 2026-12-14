@@ -15,7 +15,7 @@ name=CentOS Hyperscale Asahi
 baseurl=https://mirror.stream.centos.org/SIGs/${VERSION_ID%%.*}-stream/hyperscale/\$basearch/packages-asahi/
 gpgcheck=1
 gpgkey=https://www.centos.org/keys/RPM-GPG-KEY-CentOS-SIG-HyperScale
-includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery update-m1n1 m1n1
+includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery update-m1n1 m1n1 asahi-fwupdate asahi-platform-metapackage*
 EOF
 }
 
@@ -84,8 +84,9 @@ fedora-asahi | hyperscale)
         local old pkgs providers config o mod modprobe
         . /etc/os-release
         if [ "$KERNEL" = hyperscale ]; then el_asahi_copr; else fedora_asahi_copr; fi
+        # kernel-devel too: it is the base kernel's, and asahi-platform-metapackage conflicts with it.
         mapfile -t old < <(rpm -qa --qf '%{NAME}\n' 'kernel*' |
-            grep -Ex 'kernel(-64k)?(-core|-modules(-[a-z]+)?|-uki-virt(-addons)?)?' || true)
+            grep -Ex 'kernel(-64k)?(-core|-devel|-modules(-[a-z]+)?|-uki-virt(-addons)?)?' || true)
         pkgs=(kernel-16k)
         [[ " ${old[*]} " != *-modules-extra\ * ]] || pkgs+=(kernel-16k-modules-extra)
         # As in build/family-rpm.sh: EL10 aarch64's devicetree plugin fails without /boot/dtb on erase.
@@ -162,9 +163,14 @@ EOF
 rpm_packages() {
     local p
     [ "${ID:-}" = fedora ] || { el_asahi_repo; el_asahi_mesa; }
-    # The remix's own list of what a Mac needs (firmware updates, ALSA UCM, Touch Bar, audio, Mesa's driconf); it
-    # conflicts with every kernel but kernel-16k.
-    [ "${KERNEL:-}" != fedora-asahi ] || dnf -y install asahi-platform-metapackage
+    # The distribution's own list of what a Mac needs (firmware updates, ALSA UCM, audio; Fedora's also Touch Bar and
+    # Mesa's driconf); it conflicts with every kernel but kernel-16k. The SIG's needs update-m1n1, which AlmaLinux's
+    # EPEL can't install.
+    case ${KERNEL:-} in
+        fedora-asahi) dnf -y install asahi-platform-metapackage ;;
+        hyperscale) dnf -y install asahi-platform-metapackage ||
+            echo "::warning::asahi-platform-metapackage does not install on ${ID:-} ${VERSION_ID:-}" ;;
+    esac
     # dracut-asahi: the ESP's firmware (Wi-Fi, Bluetooth, trackpad; the Asahi installer put it there) in the
     # initramfs. speakersafetyd: the kernel keeps the speakers quiet without it.
     dnf -y install dracut-asahi speakersafetyd || { echo "no dracut-asahi or speakersafetyd for ${ID:-} ${VERSION_ID:-}" \
