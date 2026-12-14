@@ -36,6 +36,16 @@ pub fn run(cmd: &str, args: &[&str]) -> Res {
     }
 }
 
+/// cmd's standard output; its standard error logged.
+pub fn output(cmd: &str, args: &[&str]) -> Res<String> {
+    let o = Command::new(cmd).args(args).output().map_err(|e| format!("{cmd}: {e}"))?;
+    String::from_utf8_lossy(&o.stderr).lines().for_each(out);
+    match o.status.success() {
+        true => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+        false => Err(format!("{cmd} {} failed ({})", args.join(" "), o.status)),
+    }
+}
+
 pub fn ok(cmd: &str, args: &[&str]) -> bool {
     Command::new(cmd).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }

@@ -1,6 +1,7 @@
 //! `install`: the file systems, then `bootc install to-filesystem`; bootc's backends and the file systems a root
 //! can have.
-use crate::sys::{Res, live_env, log, ok, platform, probe, run};
+use crate::shared::{self, Bootctl};
+use crate::sys::{Res, live_env, log, ok, output, platform, probe, run};
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
@@ -11,6 +12,8 @@ pub const TARGET: &str = "/target";
 pub const TREE: &str = "/run/psboot-install/tree";
 /// boot-efi.mount's mount point, made at install: /boot is read-only once booted.
 pub const EFI_MOUNT: &str = "boot/efi";
+/// The ESP's GPT partition type.
+const ESP_TYPE: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -76,6 +79,8 @@ pub struct Install<'a> {
     pub source: Option<&'a str>,
     pub part: &'a str,
     pub esp: Option<&'a str>,
+    /// An ESP that keeps the platform's loader, for composefs's kernels and entries beside it ([`shared`]).
+    pub shared_esp: Option<&'a str>,
     pub fs: &'static Filesystem,
     pub backend: Backend,
     /// More for bootc install.
@@ -108,12 +113,16 @@ pub fn install(i: &Install) -> Res {
     if let Some(esp) = i.esp {
         mkfs_esp(esp)?;
     }
+    let kept = i.shared_esp.map(shared::before).transpose()?;
     log(&format!("making a {} file system on {}", i.fs.name, i.part));
     run(&format!("mkfs.{}", i.fs.name), &[i.fs.mkfs, &[i.part]].concat())?;
     // The new file systems' change events, before bootc looks at them.
     ok("udevadm", &["settle", "--timeout=10"]);
     mount_target(i.part, i.fs)?;
     deploy(i)?;
+    if let (Some(esp), Some(kept)) = (i.shared_esp, &kept) {
+        shared::after(esp, kept)?;
+    }
     // bootc leaves it read-only; the installer labels it.
     run("mount", &["-o", "remount,rw", TARGET])?;
     let tree = match i.backend {
@@ -144,8 +153,17 @@ fn has_entry(root: &Path) -> Res {
 
 /// `bootc install to-filesystem` onto [`TARGET`], mounted.
 pub fn deploy(i: &Install) -> Res {
-    // bootc finds the ESP with lsblk, which reads udev's database: the platform's, where udev cannot read the table.
-    platform(&["devices", i.part])?;
+    // bootc finds the ESP with lsblk, which reads udev's database: the platform's, where udev cannot read the table,
+    // or where it is to show a shared ESP as its disk's only one.
+    match i.shared_esp {
+        Some(esp) => {
+            platform(&["devices", i.part, esp])?;
+            only_esp(i.part, esp)?;
+        }
+        None => platform(&["devices", i.part])?,
+    }
+    let bootctl = i.shared_esp.map(|_| Bootctl::new()).transpose()?;
+    let path = bootctl.as_ref().map(Bootctl::path);
     let how = match i.source {
         Some(dir) => format!("of {} from {dir}, fetching nothing,", i.image),
         None => format!("from {}; the download goes straight", i.image),
@@ -160,7 +178,50 @@ pub fn deploy(i: &Install) -> Res {
     args.extend(i.args.iter().map(String::as_str));
     args.push(TARGET);
     // An SELinux host where bootc still cannot enter install_t: permissive while it installs.
-    live_env("bootc", &args, &[("BOOTC_SETENFORCE0_FALLBACK", "1")])
+    let mut env = vec![("BOOTC_SETENFORCE0_FALLBACK", "1")];
+    env.extend(path.as_deref().map(|p| ("PATH", p)));
+    live_env("bootc", &args, &env)
+}
+
+/// The ESPs on the disk of `part` as bootc finds them, in its order: the partitions lsblk lists with an ESP's type,
+/// which it reads from udev's database, else (no database) blkid's.
+fn esps_on(part: &str) -> Res<Vec<String>> {
+    let disk = output("lsblk", &["-ndo", "PKNAME", part])?;
+    let disk = format!("/dev/{}", disk.trim());
+    let listed = output("lsblk", &["-rnpo", "NAME,PARTTYPE", &disk])?;
+    let udev = Path::new("/run/udev/data").exists();
+    let blkid = |dev: &str| {
+        let t = output("blkid", &["-p", "-o", "value", "-s", "PART_ENTRY_TYPE", dev]);
+        t.ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+    };
+    Ok(esps_in(&listed, &disk, &|dev| if udev { None } else { blkid(dev) }))
+}
+
+/// The ESPs of `lsblk -rnpo NAME,PARTTYPE DISK`'s lines, a partition's type `probe`'s where lsblk has none.
+fn esps_in(listed: &str, disk: &str, probe: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    let mut esps = vec![];
+    for l in listed.lines() {
+        let mut w = l.split_whitespace();
+        let Some(dev) = w.next().filter(|d| *d != disk) else { continue };
+        let kind = w.next().map(String::from).or_else(|| probe(dev));
+        if kind.is_some_and(|k| k.eq_ignore_ascii_case(ESP_TYPE)) {
+            esps.push(dev.to_string());
+        }
+    }
+    esps
+}
+
+/// The ESP bootc takes, the first on the root's disk, is `esp` and the only one there: never another system's.
+fn only_esp(part: &str, esp: &str) -> Res {
+    let canon = |d: &str| fs::canonicalize(d).map_or_else(|_| d.to_string(), |p| p.to_string_lossy().into_owned());
+    let esps: Vec<String> = esps_on(part)?.iter().map(|d| canon(d)).collect();
+    match esps == [canon(esp)] {
+        true => Ok(()),
+        false => Err(format!(
+            "bootc would not take {esp} for the ESP: the ESPs on the disk of {part} are {}; not installing",
+            if esps.is_empty() { "none".into() } else { esps.join(", ") }
+        )),
+    }
 }
 
 /// root= in every entry bootc writes: the file system's UUID, which needs no partition table udev can read. Named
@@ -272,6 +333,7 @@ mod tests {
             source: None,
             part: "/dev/p",
             esp: None,
+            shared_esp: None,
             fs: &EXT4,
             backend: Backend::Ostree,
             args: &[],
@@ -279,6 +341,18 @@ mod tests {
         assert_eq!(source_imgref(&i), "registry:ghcr.io/a/ps5-b:stable");
         i.source = Some("/run/s");
         assert_eq!(source_imgref(&i), "oci:/run/s");
+    }
+
+    #[test]
+    fn esps() {
+        let listed = "/dev/sda \n/dev/sda1 c12a7328-f81f-11d2-ba4b-00a0c93ec93b\n/dev/sda2\n\
+                      /dev/sda3 C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n/dev/sda4 b921b045-1df0-41c3-af44-4c6f280d3fae\n";
+        let none = |_: &str| None;
+        assert_eq!(esps_in(listed, "/dev/sda", &none), ["/dev/sda1", "/dev/sda3"]);
+        // No type from lsblk: blkid's, where there is no udev database.
+        let blkid = |d: &str| (d == "/dev/sda2").then(|| ESP_TYPE.to_string());
+        assert_eq!(esps_in(listed, "/dev/sda", &blkid), ["/dev/sda1", "/dev/sda2", "/dev/sda3"]);
+        assert!(esps_in("/dev/sda\n", "/dev/sda", &none).is_empty());
     }
 
     #[test]

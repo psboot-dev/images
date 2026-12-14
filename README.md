@@ -236,9 +236,15 @@ runs it on an upgrade: after one that changed the kernel or that commit, run `su
 reboot.
 
 psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
-list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but on bootc's ostree backend alone and with no
-ESP: psboot's ESP is never given to the method, which would format it. The root's boot entry is in its own
-`/boot`, with `root=UUID=<its file system's UUID>` and the image's kernel arguments, and psboot boots it from there. Until that
+list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but with no ESP of its own: on bootc's ostree
+backend the root's boot entry is in its own `/boot`, with `root=UUID=<its file system's UUID>` and the image's kernel
+arguments, and psboot boots it from there. On composefs, the method gets psboot's ESP by `--shared-esp`, never by
+`--esp`, which would format it: bootc puts the root's entry in `loader/entries` and its kernel and initrd under
+`EFI/Linux/` there, beside psboot's files, and psboot boots them. The method writes no loader (`bootctl install` is
+skipped) and fails, naming them, if any file that was on the ESP changed or went. One composefs system per ESP: the
+method refuses an ESP with entries already, or with a `loader/loader.conf`, and one with less than 256 MiB free
+(psboot-images' `ESP_ROOM`); the menu offers composefs only where these hold. Removing the system deletes its
+entries and the kernels only they name. Until that
 installer is published, an `asahi` image reaches a Mac by
 `bootc switch` from Fedora Asahi Remix.
 
