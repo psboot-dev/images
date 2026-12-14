@@ -9,7 +9,7 @@ on any bootc system. Booting and installing are documented in each platform's ow
 | Platform | Hardware | Kernel | Boot side |
 |---|---|---|---|
 | `ps5` | PlayStation 5 (x86_64) | [ps5-linux-patches](https://github.com/ps5-linux/ps5-linux-patches) on Linux stable; on Bazzite's [OGC kernel](https://github.com/OpenGamingCollective/linux) for the Bazzite images | [psboot-ps5](https://github.com/psboot-dev/psboot-ps5), [ps5.psboot.dev](https://ps5.psboot.dev) |
-| `asahi` | Apple Silicon Macs (arm64) | [Asahi Linux's](https://github.com/AsahiLinux/linux) with [Fedora Asahi Remix's](https://gitlab.com/fedora-asahi/kernel-asahi) 16K config | [psboot-asahi](https://github.com/psboot-dev/psboot-asahi), [asahi.psboot.dev](https://asahi.psboot.dev) |
+| `asahi` | Apple Silicon Macs (arm64) | the distribution's own `kernel-16k`: [Fedora Asahi Remix's](https://copr.fedorainfracloud.org/coprs/g/asahi/kernel/) on Fedora, the [CentOS Hyperscale SIG's](https://copr.fedorainfracloud.org/coprs/g/centoshyperscale/asahi/) on EL; on Debian, which has none, [Asahi Linux's](https://github.com/AsahiLinux/linux) with Fedora Asahi Remix's 16K config | [psboot-asahi](https://github.com/psboot-dev/psboot-asahi), [asahi.psboot.dev](https://asahi.psboot.dev) |
 
 ## Images
 
@@ -172,12 +172,13 @@ sudo bash tests/kernel-pin-test.sh        # and the other tests/*.sh
 
 On arm64 with rosetta, image builds work with `--build-arg LINT=0`.
 
-An Apple Silicon image, on arm64 Linux:
+An Apple Silicon image, on arm64 Linux (a base without `"kernel"`, Debian, needs `kernel/asahi/build.sh` first
+and `--build-arg KERNEL_IMAGE=localhost/asahi-kernel:latest` in place of the `KERNEL` one):
 
 ```sh
-sudo bash kernel/asahi/build.sh
+tar -cf - -T /dev/null | sudo podman import - localhost/no-kernel
 sudo podman build --build-arg PLATFORM=asahi --build-arg BASE_IMAGE=ghcr.io/ublue-os/bluefin:lts \
-    --build-arg KERNEL_IMAGE=localhost/asahi-kernel:latest -t asahi-bluefin:lts .
+    --build-arg KERNEL=hyperscale --build-arg KERNEL_IMAGE=localhost/no-kernel -t asahi-bluefin:lts .
 ```
 
 ## PlayStation 5
@@ -218,18 +219,21 @@ The images are the same for every model. Stage-1 passes the PS5 Pro's GPU firmwa
 ## Apple Silicon
 
 The `asahi` images are built for arm64, for Macs that boot
-[psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. That
-kernel comes as `kernel-asahi*` and `asahi-platform` RPMs and a `linux-asahi` .deb in
-`ghcr.io/<owner>/asahi-kernel`. The layer ([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
+[psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. Where the base's
+distribution builds an Apple Silicon kernel, the image takes that `kernel-16k` in place of the base's kernel
+(`"kernel"` in `.github/images.json`): `fedora-asahi`, Fedora Asahi Remix's `@asahi/kernel` copr
+(`/etc/yum.repos.d/fedora-asahi-kernel-copr.repo`), and `hyperscale`, the CentOS Hyperscale SIG's
+`@centoshyperscale/asahi` copr (`/etc/yum.repos.d/hyperscale-asahi-copr.repo`), both kept enabled for those
+packages only. The others (Debian) take `ghcr.io/<owner>/asahi-kernel`'s: a `linux-asahi` .deb, and
+`kernel-asahi*` and `asahi-platform` RPMs, which an rpm image without `"kernel"` takes. The layer
+([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
 and Debian bases) adds Asahi's userspace from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi
 repository; Debian: `asahi-scripts` from backports): `dracut-asahi` (the firmware the Asahi installer put on
 the ESP; on Debian in `asahi-scripts`), `speakersafetyd`, and where they install `asahi-audio`, `tiny-dfr`,
 `asahi-battery` and `update-m1n1` (both in `asahi-scripts` on Debian). Debian's Mesa has the Asahi GPU driver
 from backports on: apt is pinned to take Mesa from there (`/etc/apt/preferences.d/psboot-asahi-mesa`), so a
-desktop installed on the image, which has no Mesa, gets it. EL takes Mesa with the driver from the CentOS
-Hyperscale SIG's `@centoshyperscale/asahi` copr, which stays enabled for those packages only
-(`/etc/yum.repos.d/hyperscale-asahi-copr.repo`); the `centos-hyperscale` images (`"kernel": "hyperscale"` in
-`.github/images.json`) also take its `kernel-16k` from there, in place of `asahi-kernel`'s. `update-m1n1` is set
+desktop installed on the image, which has no Mesa, gets it. EL takes Mesa with the driver from the Hyperscale
+copr too, where it installs (not on AlmaLinux 10.3). `update-m1n1` is set
 to make the ESP's `m1n1/boot.bin` of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
 [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)) and the image's device trees. Nothing
 runs it on an upgrade: after one that changed the kernel or that commit, run `sudo update-m1n1` and
@@ -290,7 +294,7 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 | psboot-ps5's `rootfs.tar` (psboot, `psboot-ps5`, `ps5-install`, `psbootctl`, their units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
 | `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s |
 | `asahi-kernel` image, `kernel-asahi*` RPMs | GPL-2.0-only (`asahi-platform`, the kernel pin: Apache-2.0) |
-| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s, and psboot-asahi's m1n1 (MIT) and U-Boot (GPL-2.0) |
+| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT) and U-Boot (GPL-2.0) |
 
 The kernel source is this repository plus the upstream commits in the kernel image's labels:
 `dev.psboot.images.patches-ref` (and `dev.psboot.images.ogc-tag`); for `asahi-kernel`,

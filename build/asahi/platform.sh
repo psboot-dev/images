@@ -19,12 +19,20 @@ includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery updat
 EOF
 }
 
+# The kernel-16k packages of KERNEL's repository that the image takes (modules-extra only where the base had it).
+KERNEL_16K="kernel-16k kernel-16k-core kernel-16k-modules kernel-16k-modules-core kernel-16k-modules-extra"
+
 # The SIG's copr, kept in the image: Mesa with the Asahi GPU driver (EL's has none), and for KERNEL=hyperscale its
 # kernel-16k. Only what the current builds make: older builds' va, vdpau and xatracker drivers are still there and
-# want their own mesa-filesystem.
+# want their own mesa-filesystem. el_asahi_copr [mesa]: with Mesa.
 el_asahi_copr() {
-    local pkgs="mesa-dri-drivers mesa-filesystem mesa-libEGL* mesa-libGL* mesa-libgbm* mesa-vulkan-drivers"
-    [ "${KERNEL:-}" != hyperscale ] || pkgs+=" kernel-16k kernel-16k-core kernel-16k-modules kernel-16k-modules-core"
+    local pkgs=
+    [ -z "${1:-}" ] || pkgs="mesa-dri-drivers mesa-filesystem mesa-libEGL* mesa-libGL* mesa-libgbm* mesa-vulkan-drivers"
+    [ "${KERNEL:-}" != hyperscale ] || pkgs+=" $KERNEL_16K"
+    if [ -z "$pkgs" ]; then
+        rm -f /etc/yum.repos.d/hyperscale-asahi-copr.repo
+        return
+    fi
     cat > /etc/yum.repos.d/hyperscale-asahi-copr.repo <<EOF
 [copr:copr.fedorainfracloud.org:group_centoshyperscale:asahi]
 name=CentOS Hyperscale Asahi copr
@@ -32,33 +40,50 @@ baseurl=https://download.copr.fedorainfracloud.org/results/@centoshyperscale/asa
 gpgcheck=1
 gpgkey=https://download.copr.fedorainfracloud.org/results/@centoshyperscale/asahi/pubkey.gpg
 priority=50
-includepkgs=$pkgs
+includepkgs=${pkgs# }
 EOF
 }
 
-# Mesa upgraded from the copr if the base has it; the copr is taken out again if that fails.
+# Fedora Asahi Remix's kernel copr, kept in the image as the remix has it, for its kernel-16k only.
+fedora_asahi_copr() {
+    cat > /etc/yum.repos.d/fedora-asahi-kernel-copr.repo <<EOF
+[copr:copr.fedorainfracloud.org:group_asahi:kernel]
+name=Fedora Asahi Remix kernel copr
+baseurl=https://download.copr.fedorainfracloud.org/results/@asahi/kernel/fedora-\$releasever-\$basearch/
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/@asahi/kernel/pubkey.gpg
+includepkgs=$KERNEL_16K
+EOF
+}
+
+# Mesa upgraded from the copr if the base has it; the copr keeps no Mesa if that fails.
 el_asahi_mesa() {
     local mesa
-    el_asahi_copr
+    el_asahi_copr mesa
     mapfile -t mesa < <(rpm -qa --qf '%{NAME}\n' 'mesa-*')
     [ ${#mesa[@]} -eq 0 ] || dnf -y upgrade "${mesa[@]}" || {
         echo "::warning::the copr's Mesa does not install on ${ID:-} ${VERSION_ID:-}"
-        rm -f /etc/yum.repos.d/hyperscale-asahi-copr.repo
+        el_asahi_copr
     }
 }
 
-# KERNEL=hyperscale (images.json): the SIG copr's kernel-16k in place of the base's kernel and asahi-kernel's.
-if [ "${KERNEL:-}" = hyperscale ]; then
+# KERNEL (images.json) names the distribution's own Apple Silicon kernel, kernel-16k, which the image takes in place
+# of the base's kernel and of asahi-kernel's: fedora-asahi = Fedora Asahi Remix's @asahi/kernel copr, hyperscale =
+# the CentOS Hyperscale SIG's @centoshyperscale/asahi copr. Bases with none (Debian) take asahi-kernel's.
+case ${KERNEL:-} in
+fedora-asahi | hyperscale)
     install_kernel() {
-        local old providers config o mod modprobe
+        local old pkgs providers config o mod modprobe
         . /etc/os-release
-        el_asahi_copr
+        if [ "$KERNEL" = hyperscale ]; then el_asahi_copr; else fedora_asahi_copr; fi
         mapfile -t old < <(rpm -qa --qf '%{NAME}\n' 'kernel*' |
             grep -Ex 'kernel(-64k)?(-core|-modules(-[a-z]+)?|-uki-virt(-addons)?)?' || true)
+        pkgs=(kernel-16k)
+        [[ " ${old[*]} " != *-modules-extra\ * ]] || pkgs+=(kernel-16k-modules-extra)
         # As in build/family-rpm.sh: EL10 aarch64's devicetree plugin fails without /boot/dtb on erase.
         mkdir -p /etc/kernel/install.d
         ln -sf /dev/null /etc/kernel/install.d/10-devicetree.install
-        dnf -y install kernel-16k
+        dnf -y install "${pkgs[@]}"
         [ ${#old[@]} -eq 0 ] || dnf -y --setopt=protect_running_kernel=False remove "${old[@]}"
         rm /etc/kernel/install.d/10-devicetree.install
         providers="$(rpm -q --whatprovides kernel-uname-r --qf '%{NAME}\n' | sort -u)"
@@ -91,9 +116,10 @@ if [ "${KERNEL:-}" = hyperscale ]; then
         grep -q '^CONFIG_SND_SOC_APPLE_MACAUDIO=[ym]$' "$config" ||
             echo "::warning::kernel-16k has no CONFIG_SND_SOC_APPLE_MACAUDIO: no speakers"
     }
-    # EL's kernel packages list /lib/modules.
+    # Their kernel packages list /lib/modules.
     kernel_files() { rpm -ql kernel-16k-core | sed 's#^/lib/modules/#/usr/lib/modules/#'; }
-fi
+    ;;
+esac
 
 # psboot_asahi_boot <dir>: psboot-asahi's update-m1n1/ files at psboot-asahi.rev's commit there
 # (ghcr.io/<owner>/psboot-asahi, each checked against its digest), and update-m1n1 set to take them.

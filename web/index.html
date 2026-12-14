@@ -98,7 +98,7 @@ function aka(image, tags) {
 const repo = (r) => r.replace(/[:@][^/]*$/, "");
 
 function platform(key, p) {
-  const per = p.per_release || [], cols = columns.filter((c) => c !== "Kernel" || (p.images || []).some((i) => i.kernel));
+  const per = p.per_release || [], cols = columns.filter((c) => c !== "Kernel" || [...(p.images || []), ...per].some((i) => i.kernel));
   // No tag: a per_release entry whose image has no release yet, shown as :<release>.
   const row = (base, kernel, image, tag, aliases = []) => {
     const r = tag ? image : repo(image) + ":<release>";
@@ -120,7 +120,7 @@ function platform(key, p) {
     out.push(el("div", {}, el("h3", {}, "Per Fedora release"),
       el("p", { textContent: "Built for each Fedora release as :<release>, the newest also as :latest." }), table(per.flatMap((i) =>
       // The releases its image has, latest first, then the newest, as the catalog has them; none: :<release>.
-      i.releases ? i.releases.map((r) => row(i.base, "", r.image, r.tag)) : [row(i.base, "", i.image)]))));
+      i.releases ? i.releases.map((r) => row(i.base, i.kernel, r.image, r.tag)) : [row(i.base, i.kernel, i.image)]))));
   }
   const s = el("section", {}, ...out);
   s.dataset.platform = key;
