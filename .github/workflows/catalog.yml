@@ -1,3 +1,8 @@
+          # The PS5 boot files the payload takes: the artifact build/ps5/psboot-ps5.rev pins, by its digest.
+          { read -r p5url _; read -r p5digest; } < build/ps5/psboot-ps5.rev
+          p5owner="${p5url%/*}"
+          boot_files="ghcr.io/$(tr "[:upper:]" "[:lower:]" <<< "${p5owner##*/}")/psboot-ps5@$p5digest"
+          [[ $p5digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::build/ps5/psboot-ps5.rev has no digest"; exit 1; }
 name: catalog
 
 # The image lists by platform (ps5, asahi) on Pages (https://images.psboot.dev/catalog.json, version 3), the
@@ -6,9 +11,9 @@ name: catalog
 on:
   push:
     branches: [main]
-    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml"]
+    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml", "build/ps5/psboot-ps5.rev"]
   pull_request:
-    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml"]
+    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml", "build/ps5/psboot-ps5.rev"]
   # After boot may have built a new runtime, and after images pushed new tags.
   workflow_run:
     workflows: [boot, images]
@@ -106,13 +111,14 @@ jobs:
           sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
           # Version 3: images by ref, tag and digest, per_release with its image's release tags. Every list here is a
           # bootc one.
-          jq --arg owner "$owner" --arg runtime "$runtime" --argjson releases "$releases" --argjson aliases "$aliases" \
-            --argjson digests "$digests" "$up"'
+          jq --arg owner "$owner" --arg runtime "$runtime" --arg boot_files "$boot_files" --argjson releases "$releases" \
+            --argjson aliases "$aliases" --argjson digests "$digests" "$up"'
             def newest: sort_by([. != "latest", -((tonumber?) // 0)]);
             def digest($i): $digests[$i] | if . then {digest: .} else {} end;
             {version: 3, platforms: with_entries(.key as $k | "ghcr.io/\($owner)/\($k)-" as $pre
               | .value |= ({method: "bootc"}
                 + (if $runtime != "" then {runtime: $runtime} else {} end)
+                + (if $k == "ps5" then {boot_files: $boot_files} else {} end)
                 + (if .images then {images: [.images[] | up as $t | "\(.name):\($t)" as $nt
                     | del(.aliases) + {image: "\($pre)\($nt)", tag: $t} + digest("\($pre)\($nt)")
                     + ($aliases[$k][$nt] | if . then {aliases: .} else {} end)]} else {} end)
