@@ -299,6 +299,19 @@ jobs:
             echo "::warning::$kernel does not exist yet; building on $PLATFORM-kernel"
             kernel="ghcr.io/$owner/$PLATFORM-kernel:latest"
           fi
+          # The kernel image by digest (its labels name the kernel source), and the platform's pinned commit.
+          labels=(--label "org.opencontainers.image.revision=$GITHUB_SHA")
+          if [ "$kernel" != localhost/no-kernel ]; then
+            sudo skopeo inspect --raw --retry-times 3 "docker://$kernel" > "$RUNNER_TEMP/kernel.json"
+            kernel_digest="sha256:$(sha256sum < "$RUNNER_TEMP/kernel.json" | cut -d' ' -f1)"
+            labels+=(--label "dev.psboot.images.kernel=${kernel%:*}@$kernel_digest")
+          fi
+          if [ "$PLATFORM" = ps5 ] && [ -n "$PSBOOT_PS5_REF" ]; then
+            labels+=(--label "dev.psboot.images.psboot-ps5=$PSBOOT_PS5_REF")
+          elif [ -f "build/$PLATFORM/psboot-$PLATFORM.rev" ]; then
+            read -r _ rev < "build/$PLATFORM/psboot-$PLATFORM.rev"
+            labels+=(--label "dev.psboot.images.psboot-$PLATFORM=$rev")
+          fi
           # kernel.yml packages only on main: a pull request repacks with this tree's kernel/ scripts.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             family="$(sudo podman run --rm -v "$PWD/build/family.sh:/family.sh:ro" "$base" sh /family.sh)"
@@ -321,6 +334,7 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.title=$PLATFORM-$NAME" \
             --label "dev.psboot.images.base=$BASE" \
+            "${labels[@]}" \
             -t "$image:latest" .
 
       - name: Check the kernel pin

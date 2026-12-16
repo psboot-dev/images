@@ -300,9 +300,13 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 | `asahi-kernel` image, `kernel-asahi*` RPMs | GPL-2.0-only (`asahi-platform`, the kernel pin: Apache-2.0) |
 | `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT) and U-Boot (GPL-2.0) |
 
-The kernel source is this repository plus the upstream commits in the kernel image's labels:
-`dev.psboot.images.patches-ref` (and `dev.psboot.images.ogc-tag`); for `asahi-kernel`,
-`dev.psboot.images.linux-tag` and `dev.psboot.images.config-ref`.
+The kernel source is named by the kernel image's labels: this repository at `org.opencontainers.image.revision`,
+psboot-ps5 at `dev.psboot.images.psboot-ps5` (its `kernel/`), and the upstream commits
+`dev.psboot.images.linux-commit`, `dev.psboot.images.patches-commit` (and `dev.psboot.images.ogc-commit`); for
+`asahi-kernel`, this repository's revision, `dev.psboot.images.linux-commit` and `dev.psboot.images.config-ref`.
+A bootc image names its kernel image by digest in `dev.psboot.images.kernel`, this repository's revision in
+`org.opencontainers.image.revision`, and the psboot-ps5 or psboot-asahi commit it took in
+`dev.psboot.images.psboot-ps5` or `dev.psboot.images.psboot-asahi`.
 
 ## Disclaimer
 

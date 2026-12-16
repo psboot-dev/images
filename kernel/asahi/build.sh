@@ -62,10 +62,14 @@ mkdir -p "$W/image/deb"
     "${DEB_IMAGE:-docker.io/library/debian:trixie}" bash /src/deb.sh /rootfs /out
 
 echo "=== image $KERNEL_IMAGE:$KVER ==="
+# This repository's commit; CI runs this under sudo in the runner's checkout.
+REVISION="$(git -c safe.directory='*' -C "$ROOT" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 "$PODMAN" build --platform linux/arm64 \
     -t "$KERNEL_IMAGE:$KVER" -t "$KERNEL_IMAGE:latest" \
     --label "org.opencontainers.image.version=$KVER" \
+    ${REVISION:+--label "org.opencontainers.image.revision=$REVISION"} \
     --label "dev.psboot.images.linux-tag=$LINUX_TAG" \
+    --label "dev.psboot.images.linux-commit=$LINUX_COMMIT" \
     --label "dev.psboot.images.config-ref=$CONFIG_REF" \
     ${IMAGE_SOURCE:+--label "org.opencontainers.image.source=$IMAGE_SOURCE"} \
     -f "$KDIR/Containerfile" "$W/image"
