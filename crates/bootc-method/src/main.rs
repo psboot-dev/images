@@ -4,6 +4,7 @@
 //! platform.
 mod bootc;
 mod convert;
+mod ps5;
 mod shared;
 mod sys;
 
@@ -109,8 +110,9 @@ impl Args {
 }
 
 fn main() {
-    // bootctl checks the ESP's partition type with libblkid, which cannot read the M.2 SSD's table.
-    unsafe { std::env::set_var("SYSTEMD_RELAX_ESP_CHECKS", "1") };
+    for (k, v) in ps5::ENV {
+        unsafe { std::env::set_var(k, v) };
+    }
     let a = Args::parse(std::env::args().skip(1)).unwrap_or_else(|e| usage_error(&e));
     if a.has("-h") || a.has("--help") {
         println!("{USAGE}");

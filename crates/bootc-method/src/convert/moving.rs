@@ -1,6 +1,7 @@
 //! The old install moved aside at the top of the root, and the new install's deployment and /var found there.
 use super::{SAVED, err};
 use crate::bootc::Backend;
+use crate::ps5::{MOVING_COMPOSEFS, MOVING_OSTREE, OLD_COMPOSEFS, OLD_OSTREE};
 use crate::sys::{Res, log};
 use std::fs::{self, File};
 use std::io;
@@ -8,22 +9,21 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
 /// Top-level entries that are not the new install's.
-pub(super) const KEEP: [&str; 6] =
-    ["ps5-ostree", "ps5-composefs", "ps5-ostree.tmp", "ps5-composefs.tmp", SAVED, "lost+found"];
+pub(super) const KEEP: [&str; 6] = [OLD_OSTREE, OLD_COMPOSEFS, MOVING_OSTREE, MOVING_COMPOSEFS, SAVED, "lost+found"];
 
 /// Where the old install waits while the new one is tried.
 pub(super) fn old_dir(b: Backend) -> &'static str {
     match b {
-        Backend::Ostree => "ps5-ostree",
-        Backend::Composefs => "ps5-composefs",
+        Backend::Ostree => OLD_OSTREE,
+        Backend::Composefs => OLD_COMPOSEFS,
     }
 }
 
 /// Where the old install is moved to: it takes [`old_dir`]'s name once all of it is there.
 pub(super) fn moving_dir(b: Backend) -> &'static str {
     match b {
-        Backend::Ostree => "ps5-ostree.tmp",
-        Backend::Composefs => "ps5-composefs.tmp",
+        Backend::Ostree => MOVING_OSTREE,
+        Backend::Composefs => MOVING_COMPOSEFS,
     }
 }
 
