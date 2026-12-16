@@ -45,9 +45,20 @@ jobs:
           # the newest.
           # shellcheck disable=SC2046 # one path per word
           src="src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
+          # skopeo, its answer in <file>: 1 where the registry says that the image or tag is not there (a package not
+          # pushed yet answers 403 for its token). Anything else, a timeout or a 5xx, fails the job: the catalog never
+          # takes an error for "not pushed".
+          reg() {
+            local out="$1" err
+            shift
+            if err="$(skopeo "$@" 2>&1 > "$out" < /dev/null)"; then return 0; fi
+            if grep -qE "manifest unknown|name unknown|registry 403|denied" <<< "$err"; then return 1; fi
+            echo "::error::skopeo $*: $err"
+            exit 1
+          }
           runtime=
           for t in "$src" latest; do
-            if skopeo inspect --raw "docker://$image:$t" > runtime.json 2>/dev/null; then
+            if reg runtime.json inspect --raw "docker://$image:$t"; then
               runtime="$image@$(digest runtime.json)"
               break
             fi
@@ -62,12 +73,12 @@ jobs:
           add_digest() { digests="$(jq -c --arg i "$1" --arg d "$(digest image.json)" '.[$i] = $d' <<< "$digests")"; }
           while read -r platform name; do
             repo="ghcr.io/$owner/$platform-$name"
-            tags="$(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null |
-              jq -c '[.Tags[]? | select(test("^(latest|[0-9]+)$") and (test("^[0-9]{8}$") | not))]')"
-            [ "${tags:-[]}" != '[]' ] || continue
+            reg tags.json list-tags "docker://$repo" || continue
+            tags="$(jq -c '[.Tags[]? | select(test("^(latest|[0-9]+)$") and (test("^[0-9]{8}$") | not))]' tags.json)"
+            [ "$tags" != '[]' ] || continue
             releases="$(jq -c --arg p "$platform" --arg n "$name" --argjson t "$tags" '.[$p][$n] = $t' <<< "$releases")"
             for t in $(jq -r '.[]' <<< "$tags"); do
-              skopeo inspect --raw "docker://$repo:$t" < /dev/null > image.json 2>/dev/null && add_digest "$repo:$t"
+              if reg image.json inspect --raw "docker://$repo:$t"; then add_digest "$repo:$t"; fi
             done
           done < <(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name)"' .github/images.json)
           # An images entry's digest, and its aliases: its image's tags that match them and are now the manifest :<tag>
@@ -75,13 +86,17 @@ jobs:
           aliases='{}'
           while read -r platform name tag re; do
             repo="ghcr.io/$owner/$platform-$name"
-            skopeo inspect --raw "docker://$repo:$tag" < /dev/null > image.json 2>/dev/null || continue
+            reg image.json inspect --raw "docker://$repo:$tag" || continue
             add_digest "$repo:$tag"
             [ -n "$re" ] || continue
-            live="$(for t in $(skopeo list-tags "docker://$repo" 2>/dev/null < /dev/null | jq -r '.Tags[]?' |
-                grep -xE "$re" | grep -vxE '(.*-)?[0-9]{8}' | grep -vxF "$tag"); do
-              skopeo inspect --raw "docker://$repo:$t" < /dev/null 2>/dev/null | cmp -s - image.json && echo "$t"
-            done | sort -V)"
+            reg tags.json list-tags "docker://$repo" || continue
+            live=
+            for t in $(jq -r '.Tags[]?' tags.json | grep -xE "$re" | grep -vxE '(.*-)?[0-9]{8}' | grep -vxF "$tag"); do
+              if reg other.json inspect --raw "docker://$repo:$t" && cmp -s other.json image.json; then
+                live+="$t"$'\n'
+              fi
+            done
+            live="$(printf %s "$live" | sort -V)"
             [ -z "$live" ] || aliases="$(jq -c --arg p "$platform" --arg k "$name:$tag" --arg l "$live" \
               '.[$p][$k] = ($l | split("\n"))' <<< "$aliases")"
           done < <(jq -r "$up"'to_entries[] | .key as $p | .value.images[]? |
@@ -107,6 +122,9 @@ jobs:
                        | if length > 0 then {releases: .} else {} end)]} else {} end)))}' \
             .github/images.json > site/catalog.json
           cat site/catalog.json
+          jq -e '.version == 3 and (.platforms | type == "object" and length > 0)
+            and all(.platforms[]; .method == "bootc" and ((.images // []) + (.per_release // []) | all(.image | type == "string")))' \
+            site/catalog.json > /dev/null || { echo "::error::catalog.json is not a version 3 catalog"; exit 1; }
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         if: github.event_name != 'pull_request'
         with:
