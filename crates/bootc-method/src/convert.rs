@@ -1,8 +1,9 @@
-//! A root converted in place, on the devices the installer names: ext4 to btrfs (btrfs-convert), ostree to
-//! composefs (the image installed beside the old install, whose /var and changes to /etc come along, as do the
-//! kernel arguments added to an ostree install, with an ESP the platform makes after the root when there is none),
-//! or both. The old install stays in /ps5-ostree, ext4's copy in ext2_saved, until `--finish`. Runs in the runtime,
-//! which has the tools.
+//! `convert` converts a root in place, on the devices the installer names. It converts ext4 to btrfs
+//! (btrfs-convert), ostree to composefs or back, or both. For the other backend it installs the image beside the old
+//! install and brings along the old install's /var, its changes to /etc and the kernel arguments that were added to
+//! an ostree install. When composefs needs an ESP and there is none, the platform makes one after the root. The old
+//! install stays in /ps5-ostree or /ps5-composefs, and ext4's copy in ext2_saved, until `--finish`. The method runs
+//! in the runtime, which has the tools.
 mod cleanup;
 mod etc;
 mod moving;
@@ -54,7 +55,7 @@ pub struct Want {
     pub fs: Option<&'static Filesystem>,
     pub backend: Option<Backend>,
     pub image: Option<String>,
-    /// The OCI image layout image is installed from ([`bootc::oci_dir`]).
+    /// The OCI image layout that image is installed from ([`bootc::oci_dir`]).
     pub source: Option<String>,
 }
 
@@ -76,7 +77,7 @@ fn backend_of(root: &str) -> Res<(Backend, Option<Backend>)> {
 
 pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     let root = d.root.as_str();
-    // Not the running system's: nothing on it may be mounted.
+    // The root must not be the running system's, so nothing on it may be mounted.
     unused(root)?;
     let (kind, _) = probe(root)?;
     let fs_now = Filesystem::named(&kind)?;
@@ -108,7 +109,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         _ => vec![],
     };
     if shrink.is_some() {
-        // The ESP after the root is the installer's to make: asked for before anything shrinks.
+        // The installer makes the ESP after the root, so its program must be there before anything shrinks.
         platform_program().map_err(|e| format!("{e}: nothing would make the ESP"))?;
     }
     let (image, added) = match p.backend {
@@ -165,7 +166,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
 
     if let Some(sectors) = shrink {
         if fs_now.name == EXT4.name {
-            // Whatever it fixes: the check after it must find nothing.
+            // The first e2fsck may fix things, and the second must find nothing.
             let _ = live("e2fsck", &["-f", "-y", root]);
             live("e2fsck", &["-f", "-n", root])?;
             log(&format!("shrinking {root}'s ext4 to {} MiB", sectors >> 11));
@@ -176,13 +177,13 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
                 live("btrfs", &["filesystem", "resize", &(sectors * 512).to_string(), &m.to_string_lossy()])
             })?;
         }
-        // The platform's: the partition table, and the kernel told.
+        // The platform program adds the ESP to the partition table and tells the kernel.
         live(&platform_program()?, &["esp"])?;
     }
     match p.fs {
         Some(FsStep::ToBtrfs) => {
             log(&format!("converting {root} to btrfs; ext4's copy stays in {SAVED} until --finish"));
-            // ext4's label and UUID: the entries that stay name the root by them.
+            // btrfs keeps ext4's label and UUID because the entries that stay name the root by them.
             live("btrfs-convert", &["-L", "--uuid", "copy", root])?;
         }
         Some(FsStep::BackToExt4) => {
@@ -207,7 +208,8 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         Beside { image: &image, source, root, esp: &d.esp, fs, from: backend_now, to, entries: &entries, args: &args };
     beside(&b, d.format_esp)?;
     if to == Backend::Composefs && !d.format_esp {
-        // bootctl put systemd-boot on an ESP that is the platform's loader's too: the new install's tree, for it.
+        // bootctl wrote systemd-boot onto an ESP that also holds the platform's loader. The new install's tree tells
+        // the installer to put the loader from that tree back on the ESP.
         bootc::mount_deployment("/deployment")?;
         bootc::write_tree("/deployment")?;
     }
@@ -227,11 +229,12 @@ struct Beside<'a> {
     to: Backend,
     /// The old install's boot entries, where they are on the ESP.
     entries: &'a [Entry],
-    /// More for bootc install: the kernel arguments that come along.
+    /// More arguments for bootc install: the kernel arguments that come along.
     args: &'a [String],
 }
 
-/// The install beside the old one, whose /etc changes and /var come along; each step skipped when done.
+/// Installs the image beside the old install and brings along the old /etc changes and /var. A step that an earlier
+/// run finished is skipped.
 fn beside(b: &Beside, fresh_esp: bool) -> Res {
     bootc::mount_target(b.root, b.fs)?;
     let t = Path::new(TARGET);
@@ -243,7 +246,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
     let old = old_install(&old_root, b.from, b.entries)?;
 
     if deployment(t, b.to).is_none_or(|d| !d.join("etc").is_dir()) {
-        // A run that stopped in bootc install: start that over.
+        // There is no new deployment with an /etc, so an earlier run stopped in bootc install: start that over.
         let _ = fs::remove_file(old_root.join(ETC_CARRIED));
         unlock_ostree(t)?;
         for e in new_entries(t)? {
@@ -252,7 +255,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
         if fresh_esp && b.to == Backend::Composefs {
             bootc::mkfs_esp(b.esp)?;
         }
-        // bootc wants an empty root: directories that are mount points pass.
+        // bootc wants an empty root, and it accepts directories that are mount points.
         let hide: Vec<PathBuf> = KEEP.iter().map(|n| t.join(n)).filter(|p| p.is_dir()).collect();
         for h in &hide {
             run("mount", &["-t", "tmpfs", "-o", "size=1M,mode=0700", "tmpfs", &h.to_string_lossy()])?;
@@ -272,7 +275,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             let _ = Command::new("umount").arg(h).status();
         }
         d?;
-        // bootc leaves it read-only.
+        // bootc leaves the root read-only.
         run("mount", &["-o", "remount,rw", TARGET])?;
         if b.to == Backend::Ostree {
             // boot-efi.mount's mount point: /boot is read-only once booted.

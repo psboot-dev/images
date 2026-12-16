@@ -6,13 +6,13 @@ use crate::sys::Res;
 /// What the root has now.
 pub(super) struct Now {
     pub(super) fs: &'static str,
-    /// Its install's backend; half way, the old install's.
+    /// The install's backend. Half way through a conversion, it is the old install's.
     pub(super) backend: Backend,
     /// Half way to the other backend: the old install waits in [`old_dir`](super::moving::old_dir).
     pub(super) half_way: bool,
     /// btrfs-convert's copy of the ext4 it was.
     pub(super) saved: bool,
-    /// An ESP for composefs: the M.2 SSD's, the USB drive's FAT.
+    /// The drive has an ESP for composefs: on the PS5, the M.2 SSD's ESP or the USB drive's FAT.
     pub(super) esp: bool,
 }
 
@@ -29,11 +29,11 @@ pub(super) struct Plan {
     pub(super) fs: Option<FsStep>,
     /// The backend to install beside the old install.
     pub(super) backend: Option<Backend>,
-    /// The root gives its last GiB for an ESP.
+    /// The root shrinks to make room for an ESP after it.
     pub(super) shrink: bool,
 }
 
-/// Whether fs on backend is in reach of now in place, and how.
+/// Whether convert can take the root from `now` to fs on backend in place, and with which steps.
 pub(super) fn plan(now: &Now, fs: &str, backend: Backend) -> Res<Plan> {
     let (from, to) = (now.fs, fs);
     if now.half_way && backend == now.backend {

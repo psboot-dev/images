@@ -51,8 +51,8 @@ pub(super) fn new_entries(root: &Path) -> Res<Vec<PathBuf>> {
     Ok(rd.flatten().filter(|e| !KEEP.iter().any(|k| e.file_name() == *k)).map(|e| e.path()).collect())
 }
 
-/// The old install of `from`, at the top of `t`, moved into [`old_dir`] by way of [`moving_dir`], which a run that
-/// stopped half way leaves: what is at the top then is still the old install's, and follows the rest.
+/// Moves the old install of `from`, at the top of `t`, into [`old_dir`] by way of [`moving_dir`]. A run that stopped
+/// half way leaves [`moving_dir`] behind. What is at the top then is still the old install's, and it follows the rest.
 pub(super) fn move_old(t: &Path, from: Backend) -> Res {
     let (moving, old_root) = (t.join(moving_dir(from)), t.join(old_dir(from)));
     mutable(t)?;
@@ -68,7 +68,7 @@ pub(super) fn move_old(t: &Path, from: Backend) -> Res {
     Ok(())
 }
 
-/// A move of the old install that an earlier run did not finish, finished.
+/// Finishes a move of the old install that an earlier run did not finish.
 pub(super) fn resume_move(m: &Path) -> Res {
     for b in Backend::ALL.into_iter().filter(|&b| m.join(moving_dir(b)).is_dir()) {
         log(&format!("an earlier convert stopped while it moved the old install to /{}: going on", old_dir(b)));
@@ -122,7 +122,7 @@ mod tests {
     fn old_install_moved_over_two_runs() {
         let m = std::env::temp_dir().join(format!("ps5-convert-move-{}", std::process::id()));
         let _ = fs::remove_dir_all(&m);
-        // A run stopped when it had moved home: boot and ostree are the old install's still.
+        // A run stopped after it had moved home. boot and ostree still belong to the old install.
         for d in ["boot/loader/entries", "ostree/deploy", "lost+found", "ps5-ostree.tmp/home"] {
             fs::create_dir_all(m.join(d)).unwrap();
         }
@@ -138,7 +138,7 @@ mod tests {
         assert!(m.join("ps5-ostree/boot/loader/entries").is_dir());
         resume_move(&m).unwrap();
         assert_eq!(names(&m), ["lost+found", "ps5-ostree"]);
-        // Nothing of an install that is there twice is written over.
+        // When an old install is there twice, nothing of either is written over.
         fs::create_dir_all(m.join("ps5-composefs.tmp/state")).unwrap();
         fs::create_dir_all(m.join("ps5-composefs/state")).unwrap();
         assert!(resume_move(&m).is_err());

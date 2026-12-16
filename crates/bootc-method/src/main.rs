@@ -1,7 +1,7 @@
-//! The images' bootc install method, at /usr/libexec/psboot-install/method in the runtime (runtime/): an installer
-//! (psboot's psboot-install, as psboot-ps5's ps5-install) runs it chrooted there, by the method contract in
-//! psboot-ps5's README, for every root and for `convert`. It is told the devices; what is the platform's, it asks the
-//! platform.
+//! The images' bootc install method. It is /usr/libexec/psboot-install/method in the runtime (runtime/). An installer
+//! (psboot's psboot-install, or psboot-ps5's ps5-install) runs it chrooted there for every root and for `convert`, by
+//! the method contract in psboot-ps5's README. The installer names the devices, and the method asks the installer's
+//! METHOD_PLATFORM program for the steps that depend on the platform.
 mod bootc;
 mod convert;
 mod ps5;
@@ -129,7 +129,7 @@ fn main() {
             println!("{CONTRACT}");
             exit(0)
         }
-        // The contract first: an installer of another one passes other options.
+        // The contract is checked first because an installer of another contract passes other options.
         ["install"] => contract().and_then(|_| {
             only(&INSTALL_OPTS);
             install(&a)
@@ -147,7 +147,7 @@ fn main() {
     }
 }
 
-/// The installer's method contract is this method's.
+/// Checks that the installer speaks this method's contract.
 fn contract() -> Res {
     match std::env::var("METHOD_CONTRACT") {
         Ok(c) if c == CONTRACT => Ok(()),
@@ -168,7 +168,7 @@ fn convert(a: &Args, image: Option<&str>, yes: bool) -> Res {
         shrink_for_esp: shrink_for_esp.transpose()?,
         again: std::env::var("METHOD_COMMAND").ok().filter(|c| !c.is_empty()).unwrap_or_else(|| "convert".into()),
     };
-    // The root's label, which the contract names; bootc names the root by its UUID.
+    // The contract requires --label. The method does not use it because bootc names the root by its UUID.
     a.need("label")?;
     if a.has("--rollback") {
         return convert::rollback(&d, yes);
@@ -200,13 +200,13 @@ fn install(a: &Args) -> Res {
         backend: a.need("backend")?.parse()?,
         args: &a.rest,
     };
-    // The installer's, which it labels the root with once the method is done; bootc names the root by its UUID.
+    // The installer labels the root with --label once the method is done. bootc names the root by its UUID.
     a.need("label")?;
     shared_esp_ok(&i)?;
     bootc::install(&i)
 }
 
-/// --shared-esp: not with --esp, and for composefs, which keeps its boot files on an ESP.
+/// Checks that --shared-esp comes without --esp and with composefs, which keeps its boot files on an ESP.
 fn shared_esp_ok(i: &Install) -> Res {
     match (i.esp, i.shared_esp, i.backend) {
         (Some(_), Some(_), _) => Err("--esp and --shared-esp: one ESP or the other".into()),

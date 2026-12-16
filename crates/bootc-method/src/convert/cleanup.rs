@@ -8,7 +8,7 @@ use crate::sys::{Res, ask, log, run, unused, with_mounted};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// The root mounted, for f, with the backend whose old install waits there, if any.
+/// Runs f with the root mounted and the backend whose old install waits there, if any.
 fn with_root(root: &str, f: impl FnOnce(&Path, Option<Backend>) -> Res) -> Res {
     unused(root)?;
     with_mounted(root, |m| {
@@ -48,7 +48,8 @@ pub fn rollback(d: &Drive, yes: bool) -> Res {
     Ok(())
 }
 
-/// The new install deleted, and old, from's install waiting in [`old_dir`], moved back with its /var.
+/// Deletes the new install and moves the old one back with its /var. The old install is `from`'s, and it waits in
+/// [`old_dir`] as `old`.
 fn put_back(m: &Path, from: Backend, old: &Old) -> Res {
     let (old_root, to) = (m.join(old_dir(from)), other(from));
     let old_var = old_root.join(&old.var);
@@ -107,8 +108,8 @@ fn esp_file(m: &Path, f: &str) -> Option<PathBuf> {
     rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)).then(|| m.join(rel))
 }
 
-/// The composefs install's entries on the ESP and the kernels they name; the root's own entries are the
-/// ones booted now.
+/// Deletes the composefs install's entries on the ESP and the kernels they name. The root's own entries are the ones
+/// that boot it now.
 fn drop_composefs_boot(esp: &str) -> Res {
     with_mounted(esp, |m| {
         for e in fs::read_dir(m.join("loader/entries")).into_iter().flatten().flatten() {
@@ -121,7 +122,7 @@ fn drop_composefs_boot(esp: &str) -> Res {
                 let Some(("linux" | "initrd", f)) = l.split_once(char::is_whitespace) else { continue };
                 if let Some(f) = esp_file(m, f).filter(|f| f.is_file()) {
                     remove(&f)?;
-                    // Its directory, when that held only its kernel.
+                    // The kernel's directory goes too when it held only that kernel.
                     if let Some(d) = f.parent().filter(|d| *d != m) {
                         let _ = fs::remove_dir(d);
                     }

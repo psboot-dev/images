@@ -36,7 +36,7 @@ pub fn run(cmd: &str, args: &[&str]) -> Res {
     }
 }
 
-/// cmd's standard output; its standard error logged.
+/// Runs cmd and returns its standard output. Its standard error is logged.
 pub fn output(cmd: &str, args: &[&str]) -> Res<String> {
     let o = Command::new(cmd).args(args).output().map_err(|e| format!("{cmd}: {e}"))?;
     String::from_utf8_lossy(&o.stderr).lines().for_each(out);
@@ -87,7 +87,7 @@ pub fn probe(dev: &str) -> Res<(String, String)> {
 fn parse_probe(dev: &str, text: &str) -> Res<(String, String)> {
     let tag = |k: &str| text.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(String::from);
     let kind = tag("TYPE").ok_or_else(|| format!("{dev}: no file system"))?;
-    // It goes into root= on the kernel's command line.
+    // The UUID goes into root= on the kernel's command line.
     match tag("UUID") {
         Some(u) if !u.is_empty() && u.chars().all(|c| c.is_ascii_hexdigit() || c == '-') => Ok((kind, u)),
         _ => Err(format!("{dev}: its {kind} has no UUID")),
@@ -125,7 +125,7 @@ fn named(program: Option<String>) -> Res<String> {
         .ok_or_else(|| "METHOD_PLATFORM is not set: the installer's steps cannot be run".into())
 }
 
-/// A step of [`platform_program`]; none where the installer names no program.
+/// Runs a step of [`platform_program`]. It does nothing when the installer names no program.
 pub fn platform(step: &[&str]) -> Res {
     match platform_program() {
         Ok(p) => live(&p, step),
@@ -149,7 +149,7 @@ mod tests {
     fn probes() {
         let ext4 = "DEVNAME=/dev/p\nLABEL=ps5root\nUUID=2a527c94-8e2c-4bb8-b908-4523641de005\nVERSION=1.0\nTYPE=ext4\n";
         assert_eq!(parse_probe("/dev/p", ext4), Ok(("ext4".into(), "2a527c94-8e2c-4bb8-b908-4523641de005".into())));
-        // btrfs's device UUID first, and the partition's tags: the file system's UUID is the one.
+        // The output has btrfs's device UUID first and the partition's tags; probe takes the file system's UUID.
         let btrfs = "DEVNAME=/dev/p\nUUID_SUB=11111111-2222-3333-4444-555555555555\nLABEL=r\n\
                      UUID=0f0e0d0c-0b0a-0908-0706-050403020100\nTYPE=btrfs\nPART_ENTRY_UUID=aaaaaaaa-0000-0000-0000-0\n";
         assert_eq!(parse_probe("/dev/p", btrfs), Ok(("btrfs".into(), "0f0e0d0c-0b0a-0908-0706-050403020100".into())));

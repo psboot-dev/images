@@ -65,9 +65,10 @@ pub(super) fn esp_entries(esp: &str) -> Vec<Entry> {
     v
 }
 
-/// Of `deployments`, state/deploy's with the time each was made, the one started by default: the loader's first
-/// entry is the one with the lowest sort-key, and one with a sort-key is before one without. A deployment no entry
-/// names (an upgrade not started yet) is not it. The newest among equals, and where no entry names any.
+/// Picks the deployment that the loader starts by default from `deployments`, state/deploy's directories with the
+/// time each was made. The loader's first entry is the one with the lowest sort-key, and an entry with a sort-key
+/// comes before one without. A deployment that no entry names (an upgrade not started yet) is not picked. Among
+/// equals, and when no entry names any deployment, the newest is picked.
 fn default_deployment(mut deployments: Vec<(String, SystemTime)>, entries: &[Entry]) -> Option<String> {
     let rank = |id: &str| entries.iter().filter(|e| e.1 == id).map(|e| (e.0.is_none(), e.0.as_deref())).min();
     if deployments.iter().any(|d| rank(&d.0).is_some()) {
@@ -115,8 +116,8 @@ fn ostree_install(root: &Path) -> Res<Old> {
     Ok(Old { deploy, var, image: image_ref(&origin), options, packages, added })
 }
 
-/// The strings of the TOML array `key = [...]` in `t`, none where it has no such key; an error where it is not an
-/// array of plain strings (one with an escape is bootc's to read).
+/// The strings of the TOML array `key = [...]` in `t`. There are none when `t` has no such key. It is an error when
+/// the value is not an array of plain strings, because this reader leaves strings with escapes to bootc.
 fn toml_strings(t: &str, key: &str) -> Res<Vec<String>> {
     let Some(at) = t.lines().position(|l| l.split('=').next().is_some_and(|k| k.trim() == key)) else {
         return Ok(vec![]);
@@ -163,8 +164,9 @@ fn image_args(dep: &Path) -> Res<Vec<String>> {
     Ok(args)
 }
 
-/// What of `options`, the old install's default entry's, is neither the install's (the root, how it is mounted,
-/// ostree's deployment) nor of `image`, its image's: added by hand, or by a tool of the system's.
+/// The arguments in `options`, the old install's default entry's, that neither the install set (the root, how it is
+/// mounted, ostree's deployment) nor `image`, its image's arguments, has. They were added by hand or by a tool of the
+/// system's.
 fn added_args(options: &str, image: &[String]) -> Res<Vec<String>> {
     if options.contains(['"', '\'']) {
         return Err("one of its arguments is quoted".into());
@@ -190,7 +192,7 @@ fn composefs_install(root: &Path, entries: &[Entry]) -> Res<Old> {
     let id = default_deployment(all, entries).ok_or_else(|| format!("no deployment in {}", dir.display()))?;
     let deploy = Path::new("state/deploy").join(&id);
     let origin = fs::read_to_string(root.join(&deploy).join(format!("{id}.origin"))).unwrap_or_default();
-    // composefs writes `key = value`.
+    // composefs writes the origin as `key = value`.
     let origin: String = origin
         .lines()
         .map(|l| match l.split_once('=') {
@@ -214,7 +216,7 @@ mod tests {
         let deployments = || vec![("staged".to_string(), at(30)), ("old".into(), at(10)), ("new".into(), at(20))];
         let e = |key: Option<&str>, id: &str| (key.map(String::from), id.to_string());
         let default = |entries: &[Entry]| default_deployment(deployments(), entries);
-        // An upgrade that was not started yet is the newest directory, and no entry's.
+        // An upgrade that was not started yet is the newest directory, and no entry names it.
         assert_eq!(
             default(&[e(Some("bootc-fedora-1"), "old"), e(Some("bootc-fedora-0"), "new")]).as_deref(),
             Some("new")

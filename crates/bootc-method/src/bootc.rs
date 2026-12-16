@@ -1,16 +1,16 @@
-//! `install`: the file systems, then `bootc install to-filesystem`; bootc's backends and the file systems a root
-//! can have.
+//! `install` makes the file systems and runs `bootc install to-filesystem`. bootc's backends and the file systems a
+//! root can have are here too.
 use crate::shared::{self, Bootctl};
 use crate::sys::{Res, live_env, log, ok, output, platform, probe, run};
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
-/// Where the root is mounted, writable, when the method is done; the installer labels it.
+/// Where the root stays mounted, writable, when the method is done. The installer labels it there.
 pub const TARGET: &str = "/target";
 /// The installed system's tree, written when the method is done.
 pub const TREE: &str = "/run/psboot-install/tree";
-/// boot-efi.mount's mount point, made at install: /boot is read-only once booted.
+/// boot-efi.mount's mount point. The install makes it because /boot is read-only once the system is booted.
 pub const EFI_MOUNT: &str = "boot/efi";
 /// The ESP's GPT partition type.
 const ESP_TYPE: &str = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b";
@@ -75,7 +75,7 @@ impl Filesystem {
 pub struct Install<'a> {
     /// What the installed system follows: a registry's image.
     pub image: &'a str,
-    /// The OCI image layout it is installed from ([`oci_dir`]); none: the registry.
+    /// The OCI image layout that the image is installed from ([`oci_dir`]). None means the registry.
     pub source: Option<&'a str>,
     pub part: &'a str,
     pub esp: Option<&'a str>,
@@ -83,7 +83,7 @@ pub struct Install<'a> {
     pub shared_esp: Option<&'a str>,
     pub fs: &'static Filesystem,
     pub backend: Backend,
-    /// More for bootc install.
+    /// More arguments for bootc install.
     pub args: &'a [String],
 }
 
@@ -92,13 +92,13 @@ pub fn mkfs_esp(esp: &str) -> Res {
     run("mkfs.vfat", &["-F", "32", esp])
 }
 
-/// part mounted at [`TARGET`].
+/// Mounts part at [`TARGET`].
 pub fn mount_target(part: &str, fs: &Filesystem) -> Res {
     fs::create_dir_all(TARGET).map_err(|e| format!("{TARGET}: {e}"))?;
     run("mount", &["-t", fs.name, "-o", fs.mount_options, part, TARGET])
 }
 
-/// The composefs install's deployment mounted, read-only, at d.
+/// Mounts the composefs install's deployment read-only at d.
 pub fn mount_deployment(d: &str) -> Res {
     fs::create_dir_all(d).map_err(|e| format!("{d}: {e}"))?;
     run("bootc", &["install", "mount", &format!("--sysroot={TARGET}"), "--latest", "--read-only", d])
@@ -119,7 +119,7 @@ pub fn install(i: &Install) -> Res {
         Some(kept) => kept.after(made)?,
         None => made?,
     }
-    // bootc leaves it read-only; the installer labels it.
+    // bootc leaves the root read-only, and the installer labels it.
     run("mount", &["-o", "remount,rw", TARGET])?;
     let tree = match i.backend {
         Backend::Composefs => {
@@ -137,17 +137,17 @@ pub fn install(i: &Install) -> Res {
     write_tree(&tree)
 }
 
-/// The root's file system, mounted at [`TARGET`], and bootc's install onto it.
+/// Makes the root's file system, mounts it at [`TARGET`] and runs bootc's install onto it.
 fn root(i: &Install) -> Res {
     log(&format!("making a {} file system on {}", i.fs.name, i.part));
     run(&format!("mkfs.{}", i.fs.name), &[i.fs.mkfs, &[i.part]].concat())?;
-    // The new file systems' change events, before bootc looks at them.
+    // udev handles the new file system's change events before bootc looks at it.
     ok("udevadm", &["settle", "--timeout=10"]);
     mount_target(i.part, i.fs)?;
     deploy(i)
 }
 
-/// An ostree root's boot entry, which stage-1 boots it by.
+/// Checks that bootc wrote a boot entry in the ostree root's /boot. The loader boots the root by that entry.
 fn has_entry(root: &Path) -> Res {
     let dir = root.join("boot/loader/entries");
     let entries = fs::read_dir(&dir).into_iter().flatten().flatten();
@@ -157,10 +157,10 @@ fn has_entry(root: &Path) -> Res {
     }
 }
 
-/// `bootc install to-filesystem` onto [`TARGET`], mounted.
+/// Runs `bootc install to-filesystem` onto the root mounted at [`TARGET`].
 pub fn deploy(i: &Install) -> Res {
-    // bootc finds the ESP with lsblk, which reads udev's database: the platform's, where udev cannot read the table,
-    // or where it is to show a shared ESP as its disk's only one.
+    // bootc finds the ESP with lsblk, which reads udev's database. The platform writes that database where udev
+    // cannot read the partition table, or where the database must show a shared ESP as its disk's only one.
     match i.shared_esp {
         Some(esp) => {
             platform(&["devices", i.part, esp])?;
@@ -183,7 +183,7 @@ pub fn deploy(i: &Install) -> Res {
     args.extend(i.fs.kargs.iter().flat_map(|k| ["--karg", k]));
     args.extend(i.args.iter().map(String::as_str));
     args.push(TARGET);
-    // An SELinux host where bootc still cannot enter install_t: permissive while it installs.
+    // On an SELinux host where bootc still cannot enter install_t, bootc installs in permissive mode.
     let mut env = vec![("BOOTC_SETENFORCE0_FALLBACK", "1")];
     env.extend(path.as_deref().map(|p| ("PATH", p)));
     live_env("bootc", &args, &env)
@@ -203,7 +203,7 @@ fn esps_on(part: &str) -> Res<Vec<String>> {
     Ok(esps_in(&listed, &disk, &|dev| if udev { None } else { blkid(dev) }))
 }
 
-/// The ESPs of `lsblk -rnpo NAME,PARTTYPE DISK`'s lines, a partition's type `probe`'s where lsblk has none.
+/// The ESPs in the lines of `lsblk -rnpo NAME,PARTTYPE DISK`. `probe` gives a partition's type where lsblk has none.
 fn esps_in(listed: &str, disk: &str, probe: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     let mut esps = vec![];
     for l in listed.lines() {
@@ -217,7 +217,8 @@ fn esps_in(listed: &str, disk: &str, probe: &dyn Fn(&str) -> Option<String>) -> 
     esps
 }
 
-/// The ESP bootc takes, the first on the root's disk, is `esp` and the only one there: never another system's.
+/// Checks that the ESP bootc takes, the first on the root's disk, is `esp` and the only one there. bootc then never
+/// writes to another system's ESP.
 fn only_esp(part: &str, esp: &str) -> Res {
     let canon = |d: &str| fs::canonicalize(d).map_or_else(|_| d.to_string(), |p| p.to_string_lossy().into_owned());
     let esps: Vec<String> = esps_on(part)?.iter().map(|d| canon(d)).collect();
@@ -230,9 +231,9 @@ fn only_esp(part: &str, esp: &str) -> Res {
     }
 }
 
-/// root= in every entry bootc writes: the file system's UUID, which needs no partition table udev can read. Named
-/// rather than left to bootc's default (the UUID findmnt finds): an image's install config would win over that, and
-/// newer bootc writes no root= at all for systemd-boot (discoverable partitions).
+/// The root= of every entry bootc writes: the file system's UUID, which needs no partition table that udev can read.
+/// The method names it because an image's install config would win over bootc's default (the UUID findmnt finds),
+/// and newer bootc writes no root= at all for systemd-boot (discoverable partitions).
 fn root_mount_spec(uuid: &str) -> String {
     format!("--root-mount-spec=UUID={uuid}")
 }
@@ -254,7 +255,8 @@ pub fn oci_dir(source: &str) -> Res<&str> {
     }
 }
 
-/// dir holds an OCI image layout, before anything is written; containers-image refuses one of several images.
+/// Checks that dir holds an OCI image layout before anything is written. containers-image refuses a layout that
+/// holds several images.
 pub fn has_layout(dir: &str) -> Res {
     match Path::new(dir).join("index.json").is_file() {
         true => Ok(()),
@@ -262,8 +264,8 @@ pub fn has_layout(dir: &str) -> Res {
     }
 }
 
-/// composefs: kernels and entries go to the ESP on the root's disk, for systemd-boot, which the platform's loader
-/// may stand in for. ostree: entries in the root's /boot.
+/// composefs puts kernels and entries on the ESP on the root's disk, for systemd-boot, which the platform's loader may
+/// stand in for. ostree puts its entries in the root's /boot.
 fn backend_args(backend: Backend) -> &'static [&'static str] {
     match backend {
         Backend::Composefs => &["--composefs-backend", "--bootloader=systemd", "--generic-image"],

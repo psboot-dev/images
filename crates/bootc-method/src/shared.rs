@@ -1,7 +1,7 @@
-//! `install --shared-esp ESP`: composefs's kernels and entries on an ESP that holds the platform's loader (psboot's,
-//! on a Mac) and keeps it. It is never formatted; bootc's `bootctl install` writes nothing there ([`Bootctl`]); and
-//! every file that was on it before bootc ran is there after it, the same (put back from a copy if bootc changed it),
-//! or the install fails.
+//! `install --shared-esp ESP` puts composefs's kernels and entries on an ESP that holds the platform's loader
+//! (psboot's, on a Mac) and keeps that loader. The ESP is never formatted, and bootc's `bootctl install` writes nothing
+//! there ([`Bootctl`]). Every file that was on it before bootc ran is there after it, the same, or the install fails;
+//! a file that bootc changed is put back from a copy.
 use crate::sys::{Res, log, output, probe, with_mounted_as};
 use std::ffi::CString;
 use std::fs;
@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 /// The least room free on the shared ESP: a kernel and its initrd are about 80 MB, and an upgrade keeps up to three
 /// sets. psboot's installer checks the same (psboot-images' `settings::ESP_ROOM`).
 pub const ROOM: u64 = 256 << 20;
-/// bootc's entries, which a composefs system owns, its upgrades' staged ones, and the loader's config, which bootc
-/// writes over with the image's when it ships one.
+/// bootc's entries, which a composefs system owns, its upgrades' staged entries, and the loader's config. bootc writes
+/// the config over with the image's when the image ships one.
 const ENTRIES: &str = "loader/entries";
 const STAGED: &str = "loader/entries.staged";
 const LOADER_CONF: &str = "loader/loader.conf";
@@ -24,7 +24,8 @@ const RW: &[&str] = &["-o", "nodev,nosuid,noexec"];
 /// Each file on the ESP, from its top, and its SHA-256.
 pub type Files = Vec<(String, String)>;
 
-/// The ESP's files as they were before bootc, and a copy of each in a directory in /tmp, removed when this goes.
+/// The ESP's files as they were before bootc, and a copy of each in a directory in /tmp, which is removed when this is
+/// dropped.
 pub struct Kept {
     esp: String,
     files: Files,
@@ -37,8 +38,8 @@ impl Drop for Kept {
     }
 }
 
-/// Before anything is written: `esp` is FAT, no system's entries are there, no loader.conf, and [`ROOM`] is free.
-/// Its files, their hashes and their copies.
+/// Checks, before anything is written, that `esp` is FAT, holds no system's entries and no loader.conf, and has
+/// [`ROOM`] free. Returns its files, their hashes and their copies.
 pub fn before(esp: &str) -> Res<Kept> {
     match probe(esp)?.0.as_str() {
         "vfat" => {}
@@ -117,8 +118,8 @@ fn hashed(top: &Path) -> Res<Files> {
     files(top)?.into_iter().map(|f| sha256(&top.join(&f)).map(|h| (f, h))).collect()
 }
 
-/// Every file under `top` copied to `to`, a new directory only root can read (the ESP may hold the loader's Wi-Fi
-/// passwords), and the copies' hashes: what is put back is what is compared.
+/// Copies every file under `top` to `to`, a new directory only root can read (the ESP may hold the loader's Wi-Fi
+/// passwords). Returns the copies' hashes, so that what is put back is what is compared.
 fn copied(top: &Path, to: &Path) -> Res<Files> {
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     fs::DirBuilder::new().mode(0o700).create(to).map_err(|e| io(to, e))?;
@@ -138,7 +139,7 @@ fn changed(top: &Path, was: &Files) -> Vec<String> {
 }
 
 impl Kept {
-    /// Puts `changed` back on the ESP at `top` from their copies. Those that are still not as they were.
+    /// Puts `changed` back on the ESP at `top` from their copies. Returns the files that are still not as they were.
     fn put_back(&self, top: &Path, changed: &[String]) -> Vec<String> {
         for f in changed {
             let to = top.join(f);
@@ -150,9 +151,10 @@ impl Kept {
         self::changed(top, &self.files)
     }
 
-    /// After bootc, however it went (`bootc`): each file that is not as it was is put back from its copy, and a
-    /// loader.conf bootc put there (there was none, [`refused`]) is removed: the platform's loader reads it, for
-    /// every system on the ESP. bootc's failure stays the failure; a bootc that was done must have left its entries.
+    /// Runs after bootc, however it went (`bootc`). Each file that is not as it was is put back from its copy. A
+    /// loader.conf that bootc put there is removed (there was none before, see [`refused`]) because the platform's
+    /// loader reads it for every system on the ESP. bootc's failure stays the failure, and a bootc that succeeded must
+    /// have left its entries.
     pub fn after(&self, bootc: Res) -> Res {
         let ours = self.as_it_was(bootc.is_ok());
         match (bootc, ours) {
@@ -170,7 +172,7 @@ impl Kept {
             entries = has_conf(&top.join(ENTRIES));
             Ok(())
         };
-        // A bootc that failed may have left the ESP mounted, writable: read-only is refused then.
+        // A bootc that failed may have left the ESP mounted writable, and a read-only mount is refused then.
         with_mounted_as(esp, RO, &mut look).or_else(|_| with_mounted_as(esp, RW, &mut look))?;
         let (mut left, mut written) = (changed.clone(), Ok(()));
         if !changed.is_empty() || conf {
@@ -207,10 +209,10 @@ impl Kept {
     }
 }
 
-/// A directory with a `bootctl` for bootc to find first in PATH: `install` and `update` (systemd-boot itself)
-/// write nothing and succeed, as the ESP keeps the platform's loader; `status`, `is-installed`, `list` and options
-/// alone (`--version`) are the real bootctl's, which only read; anything else is refused, as it could write there.
-/// Removed when this goes.
+/// A directory with a `bootctl` that bootc finds first in PATH. Its `install` and `update` (of systemd-boot itself)
+/// write nothing and succeed because the ESP keeps the platform's loader. `status`, `is-installed`, `list` and
+/// options alone (`--version`) run the real bootctl, which only reads. Anything else is refused because it could
+/// write there. The directory is removed when this is dropped.
 pub struct Bootctl(PathBuf);
 
 impl Bootctl {
@@ -228,7 +230,7 @@ impl Bootctl {
         Ok(Bootctl(dir))
     }
 
-    /// PATH with it first.
+    /// PATH with this directory first.
     pub fn path(&self) -> String {
         let rest = std::env::var("PATH").unwrap_or_else(|_| "/usr/sbin:/usr/bin".into());
         format!("{}:{rest}", self.0.display())

@@ -8,8 +8,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// In [`old_dir`](super::moving::old_dir), beside the old install: its /etc changes are in the new deployment
-/// ([`carry_etc_once`]).
+/// A file in [`old_dir`](super::moving::old_dir), beside the old install. It says that the old install's /etc changes
+/// are in the new deployment ([`carry_etc_once`]).
 pub(super) const ETC_CARRIED: &str = ".convert-etc-carried";
 
 /// What changed in old, a deployment's /etc, against base, its /usr/etc:
@@ -50,7 +50,8 @@ fn same(a: &Path, am: &fs::Metadata, b: &Path, bm: &fs::Metadata) -> bool {
     am.is_file() && am.len() == bm.len() && fs::read(a).ok() == fs::read(b).ok()
 }
 
-/// Applies to new, the new deployment's /etc, what old, the old one's /etc, changed against base, its /usr/etc.
+/// Applies to new, the new deployment's /etc, the changes that old, the old deployment's /etc, has against base, its
+/// /usr/etc.
 fn carry_etc(old: &Path, base: &Path, new: &Path) -> Res {
     let (copy, delete) = etc_changes(old, base).map_err(|e| format!("/etc changes: {e}"))?;
     log(&format!("/etc: {} changed or added, {} deleted", copy.len(), delete.len()));
@@ -90,15 +91,15 @@ fn carry_etc(old: &Path, base: &Path, new: &Path) -> Res {
     Ok(())
 }
 
-/// [`carry_etc`], once: `done`, a file made when it is through, says so to a later run, which leaves the new /etc as
-/// the user has it by then.
+/// Runs [`carry_etc`] once. It makes the file `done` when it is through. A later run finds that file and leaves the
+/// new /etc as the user has it by then.
 pub(super) fn carry_etc_once(done: &Path, old: &Path, base: &Path, new: &Path) -> Res {
     if done.exists() {
         log("/etc: the old install's changes came along in an earlier run; not again");
         return Ok(());
     }
     carry_etc(old, base, new)?;
-    // What was copied is on the disk before the file that says so.
+    // The copied files reach the disk before the file that says they were copied.
     let dir = File::open(new).map_err(err(new))?;
     if unsafe { libc::syncfs(dir.as_raw_fd()) } != 0 {
         return Err(format!("{}: {}", new.display(), io::Error::last_os_error()));
