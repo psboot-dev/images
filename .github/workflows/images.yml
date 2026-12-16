@@ -20,6 +20,10 @@ on:
       psboot_ps5:
         description: an experiment - the ps5 images take rootfs.tar from this ref (ghcr.io/<owner>/psboot-ps5:<tag>), not build/ps5/psboot-ps5.rev's; pushed only with kernel_tag
         required: false
+      force:
+        description: build and push even an image whose inputs are those of the one it would replace
+        type: boolean
+        default: false
 
 # A new push to a pull request cancels its older run.
 concurrency:
@@ -239,8 +243,8 @@ jobs:
       - name: Tools
         if: matrix.platform == 'asahi'
         run: |
-          command -v podman >/dev/null && command -v skopeo >/dev/null ||
-            { sudo apt-get update -q && sudo apt-get install -yq podman skopeo; }
+          command -v podman >/dev/null && command -v skopeo >/dev/null && command -v jq >/dev/null ||
+            { sudo apt-get update -q && sudo apt-get install -yq podman skopeo jq; }
 
       - name: Build
         id: build
@@ -253,6 +257,8 @@ jobs:
           BUILD_BASE: ${{ matrix.build_base }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
           PSBOOT_PS5_REF: ${{ inputs.psboot_ps5 }}
+          TAG: ${{ matrix.tag }}
+          FORCE: ${{ inputs.force }}
           RUNTIME: ${{ needs.variants.outputs.runtime }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -261,13 +267,71 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/$PLATFORM-$NAME"
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          base="$BASE"
-          # With aliases, by the manifest's digest: they are the upstream tags of the very base built on.
-          if [ -n "$ALIASES" ]; then
-            sudo skopeo inspect --raw --retry-times 3 "docker://$BASE" > "$RUNNER_TEMP/base.json"
-            digest="sha256:$(sha256sum < "$RUNNER_TEMP/base.json" | cut -d' ' -f1)"
-            echo "base_digest=$digest" >> "$GITHUB_OUTPUT"
-            base="${BASE%:*}@$digest"
+          # The base by its manifest's digest, which the build takes and the inputs name; with aliases, they are the
+          # upstream tags of the very base built on. A base made here that is not on ghcr.io yet has none.
+          base="$BASE" base_digest=
+          if sudo skopeo inspect --raw --retry-times 3 "docker://$BASE" > "$RUNNER_TEMP/base.json"; then
+            base_digest="sha256:$(sha256sum < "$RUNNER_TEMP/base.json" | cut -d' ' -f1)"
+            base="${BASE%:*}@$base_digest"
+          elif [ -n "$ALIASES" ]; then
+            exit 1
+          fi
+          echo "base_digest=$base_digest" >> "$GITHUB_OUTPUT"
+          kernel="ghcr.io/$owner/$PLATFORM-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
+          # fedora-asahi, hyperscale: build/asahi/platform.sh installs the kernel from a repository, and the build
+          # mounts nothing.
+          if [ "$KERNEL" = fedora-asahi ] || [ "$KERNEL" = hyperscale ]; then
+            tar -cf - -T /dev/null | sudo podman import - localhost/no-kernel
+            kernel=localhost/no-kernel
+          # A new kernel flavor has no image until kernel has run on main.
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+             ! sudo skopeo inspect --raw "docker://$kernel" >/dev/null 2>&1; then
+            echo "::warning::$kernel does not exist yet; building on $PLATFORM-kernel"
+            kernel="ghcr.io/$owner/$PLATFORM-kernel:latest"
+          fi
+          # The kernel image by digest (its labels name the kernel source), and the platform's pinned commit.
+          labels=(--label "org.opencontainers.image.revision=$GITHUB_SHA")
+          kernel_digest=
+          if [ "$kernel" != localhost/no-kernel ]; then
+            sudo skopeo inspect --raw --retry-times 3 "docker://$kernel" > "$RUNNER_TEMP/kernel.json"
+            kernel_digest="sha256:$(sha256sum < "$RUNNER_TEMP/kernel.json" | cut -d' ' -f1)"
+            kernel="${kernel%:*}@$kernel_digest"
+            labels+=(--label "dev.psboot.images.kernel=$kernel")
+          fi
+          if [ "$PLATFORM" = ps5 ] && [ -n "$PSBOOT_PS5_REF" ]; then
+            labels+=(--label "dev.psboot.images.psboot-ps5=$PSBOOT_PS5_REF")
+          elif [ -f "build/$PLATFORM/psboot-$PLATFORM.rev" ]; then
+            read -r _ rev < "build/$PLATFORM/psboot-$PLATFORM.rev"
+            labels+=(--label "dev.psboot.images.psboot-$PLATFORM=$rev")
+          fi
+          # The image's inputs, as a label: the base and kernel images by digest, Containerfile, build/ without other
+          # platforms' directories (with the .rev pins), this workflow, a ps5 image's psboot-ps5 ref and runtime, and the
+          # ISO week, so the packages the build installs from the distributions' repositories reach an unchanged image
+          # weekly. Without a base or runtime digest it has none, and is built.
+          inputs=
+          if [ -n "$base_digest" ] && { [ "$PLATFORM" != ps5 ] || [ -n "$RUNTIME" ]; }; then
+            others="$(jq -r --arg p "$PLATFORM" 'keys[] | select(. != $p) | ":(exclude)build/\(.)"' .github/images.json)"
+            # shellcheck disable=SC2086 # one pathspec per word
+            inputs="$( {
+              printf '%s\n' "$PLATFORM-$NAME" "$BASE" "$base_digest" "$KERNEL" "$kernel" "$(date -u +%G-W%V)"
+              [ "$PLATFORM" != ps5 ] || printf '%s\n' "$PSBOOT_PS5_REF" "$RUNTIME"
+              git ls-files -s -- Containerfile build .github/workflows/images.yml $others
+            } | sha256sum | cut -d' ' -f1)"
+            labels+=(--label "dev.psboot.images.inputs=$inputs")
+          fi
+          # The same inputs as the image this would push, which is signed: not built again, so it keeps its digest.
+          # By hand, force builds it all the same.
+          if [ -n "$inputs" ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
+             { [ -z "$PSBOOT_PS5_REF" ] || [ -n "$KERNEL_TAG" ]; } &&
+             sudo skopeo inspect --no-tags --retry-times 3 "docker://$image:$TAG" > "$RUNNER_TEMP/published.json" 2>/dev/null &&
+             [ "$(jq -r '.Labels["dev.psboot.images.inputs"] // ""' "$RUNNER_TEMP/published.json")" = "$inputs" ]; then
+            published="$(jq -r .Digest "$RUNNER_TEMP/published.json")"
+            if sudo skopeo inspect --raw --retry-times 3 "docker://$image:${published/:/-}.sig" >/dev/null 2>&1; then
+              echo "$image:$TAG ($published) has these inputs ($inputs): not built again"
+              printf '%s\n' skip=true "published=$published" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::warning::$image@$published has no signature: building it again"
           fi
           # A base mirrored by hand on ghcr.io is built from the mirror: altlinux.space gives runners ~9 MB/s.
           mirror="$image-base:${BASE##*:}"
@@ -286,31 +350,6 @@ jobs:
                ! sudo skopeo inspect --raw "docker://$BASE" >/dev/null 2>&1; }; then
             sudo podman build --target "${name%-bootc}" -t localhost/base "$(dirname "$dir")"
             base=localhost/base
-          fi
-          kernel="ghcr.io/$owner/$PLATFORM-kernel${KERNEL:+-$KERNEL}:${KERNEL_TAG:-latest}"
-          # fedora-asahi, hyperscale: build/asahi/platform.sh installs the kernel from a repository, and the build
-          # mounts nothing.
-          if [ "$KERNEL" = fedora-asahi ] || [ "$KERNEL" = hyperscale ]; then
-            tar -cf - -T /dev/null | sudo podman import - localhost/no-kernel
-            kernel=localhost/no-kernel
-          # A new kernel flavor has no image until kernel has run on main.
-          elif [ "$GITHUB_EVENT_NAME" = pull_request ] &&
-             ! sudo skopeo inspect --raw "docker://$kernel" >/dev/null 2>&1; then
-            echo "::warning::$kernel does not exist yet; building on $PLATFORM-kernel"
-            kernel="ghcr.io/$owner/$PLATFORM-kernel:latest"
-          fi
-          # The kernel image by digest (its labels name the kernel source), and the platform's pinned commit.
-          labels=(--label "org.opencontainers.image.revision=$GITHUB_SHA")
-          if [ "$kernel" != localhost/no-kernel ]; then
-            sudo skopeo inspect --raw --retry-times 3 "docker://$kernel" > "$RUNNER_TEMP/kernel.json"
-            kernel_digest="sha256:$(sha256sum < "$RUNNER_TEMP/kernel.json" | cut -d' ' -f1)"
-            labels+=(--label "dev.psboot.images.kernel=${kernel%:*}@$kernel_digest")
-          fi
-          if [ "$PLATFORM" = ps5 ] && [ -n "$PSBOOT_PS5_REF" ]; then
-            labels+=(--label "dev.psboot.images.psboot-ps5=$PSBOOT_PS5_REF")
-          elif [ -f "build/$PLATFORM/psboot-$PLATFORM.rev" ]; then
-            read -r _ rev < "build/$PLATFORM/psboot-$PLATFORM.rev"
-            labels+=(--label "dev.psboot.images.psboot-$PLATFORM=$rev")
           fi
           # kernel.yml packages only on main: a pull request repacks with this tree's kernel/ scripts.
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -338,6 +377,7 @@ jobs:
             -t "$image:latest" .
 
       - name: Check the kernel pin
+        if: steps.build.outputs.skip != 'true'
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           PLATFORM: ${{ matrix.platform }}
@@ -393,6 +433,7 @@ jobs:
           echo "$out" | grep -q -e "$PLATFORM-platform.*conflicts" -e '^no stock kernel-core in the enabled repos$'
 
       - name: Check the first-user prompt
+        if: steps.build.outputs.skip != 'true'
         env:
           IMAGE: ${{ steps.build.outputs.image }}
         run: |
@@ -411,7 +452,7 @@ jobs:
             id -nG psbootci | tr ' ' '\n' | grep -qx $group"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.build.outputs.skip != 'true'
 
       # An experiment's psboot_ps5 without kernel_tag builds and checks only.
       - name: Push and sign
@@ -423,7 +464,15 @@ jobs:
           LATEST: ${{ matrix.latest }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
           GITHUB_TOKEN: ${{ github.token }}
+          SKIP: ${{ steps.build.outputs.skip }}
+          PUBLISHED: ${{ steps.build.outputs.published }}
         run: |
+          # Not built again: the image stays as it was signed, with no new dated tag; latest names it where it should.
+          if [ "$SKIP" = true ]; then
+            echo "digest=$PUBLISHED" >> "$GITHUB_OUTPUT"
+            [ "$LATEST" != true ] || sudo skopeo copy --retry-times 3 --preserve-digests "docker://$IMAGE@$PUBLISHED" "docker://$IMAGE:latest"
+            exit 0
+          fi
           date="$(date -u +%Y%m%d)"
           tags=("$TAG")
           if [ -n "$KERNEL_TAG" ]; then :

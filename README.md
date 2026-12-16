@@ -117,7 +117,11 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   that kernel.
 - [`images`](.github/workflows/images.yml): after each successful kernel run on main, on pull requests
   (build and check, no push), by hand. Builds the images, checks the kernel pin and the first-user prompt,
-  pushes and signs. After the daily kernel run it builds every image; after a push, and on a pull request,
+  pushes and signs. An image whose inputs (its base's and kernel image's digests, `Containerfile`, `build/` with
+  the psboot-ps5 and psboot-asahi pins, this workflow, the ps5 images' runtime, and the ISO week, for the packages
+  the build installs from the distribution's repositories) are those in the `dev.psboot.images.inputs` label of
+  the signed image it would replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds
+  nothing new; by hand, `force` builds it anyway. After the daily kernel run it builds every image; after a push, and on a pull request,
   only the images its files reach: `build/<platform>/` that platform's, `build/family-<family>.sh` that
   family's, a new or changed `images.json` entry that entry, a `bases/<dir>/` the images on its bases,
   anything else shared (`Containerfile`,
