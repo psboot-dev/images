@@ -69,15 +69,15 @@ jobs:
           KERNEL_EVENT: ${{ github.event.workflow_run.event }}
           KERNEL_RUN: ${{ github.event.workflow_run.id }}
         run: |
-          # A pull request shares the free plan's 20 runners with the other
-          # pull requests whose CI is running now; main takes them all.
-          parallel=20
+          # The free plan has 20 runners for all the repositories. 15 at most go to the images, so another run does
+          # not wait behind them; a pull request shares those with the other pull requests whose CI is running now.
+          parallel=15
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             others="$(for s in in_progress queued; do
                 gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=pull_request&status=$s&per_page=100" \
                   --jq '.workflow_runs[].head_branch'
               done | grep -vxF "$GITHUB_HEAD_REF" | sort -u | wc -l)"
-            parallel=$((20 / (others + 1)))
+            parallel=$((15 / (others + 1)))
             [ "$parallel" -ge 5 ] || parallel=5
           fi
           echo "parallel=$parallel" >> "$GITHUB_OUTPUT"
