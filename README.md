@@ -146,12 +146,14 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   ([`tests/asahi-install-test.sh`](tests/asahi-install-test.sh)).
 - [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
   package family, `cargo test`, that `build/ps5/psboot-ps5.rev`
-  pins a commit with `psboot-ps5` and its `test-<commit>` on ghcr.io, and that `build/asahi/psboot-asahi.rev` pins
-  a commit with `psboot-asahi` on ghcr.io whose `psboot.rev` names a `psboot` there with `psboot-install-aarch64`.
+  pins a commit whose `psboot-ps5` on ghcr.io is still the manifest digest on the file's second line, with its
+  `test-<commit>` there too, and that `build/asahi/psboot-asahi.rev` pins a commit with `psboot-asahi` on ghcr.io
+  (by the digest on its second line) whose `psboot.rev` names a `psboot` there with `psboot-install-aarch64`.
 - [`bump`](.github/workflows/bump.yml): daily, by hand. The `psboot-ps5-bump` pull request moves
-  `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `psboot-ps5` on ghcr.io, and starts
+  `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `psboot-ps5` on ghcr.io, with that
+  artifact's manifest digest on the second line, and starts
   tests and boot on its branch; the `psboot-asahi-bump` pull request moves
-  [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev) to psboot-asahi's newest `psboot-asahi` when its
+  [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev) to psboot-asahi's newest `psboot-asahi` (and digest) when its
   m1n1 or U-Boot changed, and starts tests on its branch.
 - [`ublue`](.github/workflows/ublue.yml): on pull requests touching [`ublue/`](ublue), by hand. Builds
   ublue-os/main at `ublue/main.rev` for arm64 with `ublue/*.patch`; pushes nothing.
@@ -189,6 +191,7 @@ The layer ([`build/ps5/`](build/ps5)) adds:
   [`10-ps5.toml`](build/ps5/rootfs/usr/lib/bootc/kargs.d/10-ps5.toml);
 - psboot-ps5's files, `rootfs.tar` of `ghcr.io/<owner>/psboot-ps5` at the commit
   [`build/ps5/psboot-ps5.rev`](build/ps5/psboot-ps5.rev) pins (the one place this repository pins psboot-ps5),
+  checked against the manifest digest on its second line,
   unpacked at `/` and owned by no package ([`build/ps5/fetch.sh`](build/ps5/fetch.sh)): its boot files in
   `/usr/lib/psboot/`, `psboot-ps5`, `ps5-install` and `psbootctl`; psboot's
   `psboot-update.service`, which puts a newer psboot on the boot partition at every boot, and

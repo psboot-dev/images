@@ -61,33 +61,38 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: psboot-ps5.rev pins a psboot-ps5 commit whose artifact and its tests are on ghcr.io
+      - name: psboot-ps5.rev pins a psboot-ps5 commit whose artifact, with the digest pinned, and its tests are on ghcr.io
         run: |
           f=build/ps5/psboot-ps5.rev
-          read -r url rev rest < "$f"
-          if [ "$(wc -l < "$f")" != 1 ] || [ -n "$rest" ] ||
-             ! [[ $url =~ ^https://github\.com/[^/]+/psboot-ps5$ && $rev =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::$f is not one line: https://github.com/<owner>/psboot-ps5 <commit>"
+          { read -r url rev rest; read -r pin more || true; } < "$f"
+          if [ "$(wc -l < "$f")" != 2 ] || [ -n "$rest" ] || [ -n "$more" ] ||
+             ! [[ $url =~ ^https://github\.com/[^/]+/psboot-ps5$ && $rev =~ ^[0-9a-f]{40}$ && $pin =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::$f is not two lines: https://github.com/<owner>/psboot-ps5 <commit>, then sha256:<its artifact's manifest digest>"
             exit 1
           fi
           owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
-          for t in "${rev::12}" "test-${rev::12}"; do
-            skopeo inspect --raw "docker://ghcr.io/$owner/psboot-ps5:$t" >/dev/null ||
+          for t in "test-${rev::12}" "${rev::12}"; do
+            skopeo inspect --raw "docker://ghcr.io/$owner/psboot-ps5:$t" > "$RUNNER_TEMP/manifest.json" ||
               { echo "::error::no ghcr.io/$owner/psboot-ps5:$t: psboot-ps5's boot publishes it for its main's commits"; exit 1; }
           done
-          echo "psboot-ps5 $rev"
-      - name: psboot-asahi.rev pins a psboot-asahi commit whose artifact is on ghcr.io, and whose psboot's has psboot-install
+          # build/ps5/fetch.sh pulls by the tag and checks the digest.
+          [ "sha256:$(sha256sum < "$RUNNER_TEMP/manifest.json" | cut -d' ' -f1)" = "$pin" ] ||
+            { echo "::error::ghcr.io/$owner/psboot-ps5:${rev::12} is not $pin: it was pushed again"; exit 1; }
+          echo "psboot-ps5 $rev $pin"
+      - name: psboot-asahi.rev pins a psboot-asahi commit whose artifact, by the digest pinned, is on ghcr.io, and whose psboot's has psboot-install
         run: |
           f=build/asahi/psboot-asahi.rev
-          read -r url rev rest < "$f"
-          if [ "$(wc -l < "$f")" != 1 ] || [ -n "$rest" ] ||
-             ! [[ $url =~ ^https://github\.com/[^/]+/psboot-asahi$ && $rev =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::$f is not one line: https://github.com/<owner>/psboot-asahi <commit>"
+          { read -r url rev rest; read -r pin more || true; } < "$f"
+          if [ "$(wc -l < "$f")" != 2 ] || [ -n "$rest" ] || [ -n "$more" ] ||
+             ! [[ $url =~ ^https://github\.com/[^/]+/psboot-asahi$ && $rev =~ ^[0-9a-f]{40}$ && $pin =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::$f is not two lines: https://github.com/<owner>/psboot-asahi <commit>, then sha256:<its artifact's manifest digest>"
             exit 1
           fi
           owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
-          skopeo inspect --raw "docker://ghcr.io/$owner/psboot-asahi:${rev::12}" >/dev/null ||
-            { echo "::error::no ghcr.io/$owner/psboot-asahi:${rev::12}: psboot-asahi's pages publishes it for its main's commits"; exit 1; }
+          # build/asahi/platform.sh fetches it by the digest.
+          skopeo inspect --raw "docker://ghcr.io/$owner/psboot-asahi@$pin" > "$RUNNER_TEMP/manifest.json" ||
+            { echo "::error::no ghcr.io/$owner/psboot-asahi@$pin: psboot-asahi's pages publishes psboot-asahi:${rev::12} for its main's commits"; exit 1; }
+          [ "sha256:$(sha256sum < "$RUNNER_TEMP/manifest.json" | cut -d' ' -f1)" = "$pin" ]
           # install (asahi)'s psboot-install: psboot's, at the commit psboot-asahi's psboot.rev pins.
           git init -q work/psboot-asahi
           git -C work/psboot-asahi fetch -q --depth 1 "$url" "$rev"

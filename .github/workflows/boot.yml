@@ -275,6 +275,9 @@ jobs:
             if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
               mkdir -p work/psboot-ps5/usr/lib/psboot
               sudo podman artifact pull "$artifact"
+              pin="$(sed -n 2p build/ps5/psboot-ps5.rev)"
+              [ "$(sudo podman artifact inspect "$artifact" | jq -r .Digest)" = "$pin" ] ||
+                { echo "::error::$artifact is not $pin, which build/ps5/psboot-ps5.rev pins"; exit 1; }
               sudo podman artifact extract "$artifact" work/psboot-ps5
               sudo mv work/psboot-ps5/psboot.efi work/psboot-ps5/uboot-shim work/psboot-ps5/usr/lib/psboot/
               printf 'FROM %s\nCOPY usr/lib/psboot /usr/lib/psboot\n' "${image%-psboot-*}" |

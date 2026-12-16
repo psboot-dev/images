@@ -131,17 +131,23 @@ fedora-asahi | hyperscale)
 esac
 
 # psboot_asahi_boot <dir>: psboot-asahi's update-m1n1/ files at psboot-asahi.rev's commit there
-# (ghcr.io/<owner>/psboot-asahi, each checked against its digest), and update-m1n1 set to take them.
+# (ghcr.io/<owner>/psboot-asahi, by the manifest digest on the file's second line, each file checked against its
+# digest), and update-m1n1 set to take them.
 psboot_asahi_boot() {
-    local url rev owner repo token manifest f digest conf
-    read -r url rev < /ctx/asahi/psboot-asahi.rev
+    local url rev pin owner repo token manifest f digest conf
+    { read -r url rev; read -r pin || true; } < /ctx/asahi/psboot-asahi.rev
+    [[ "${pin:-}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+        { echo "psboot-asahi.rev: no sha256:<digest> on its second line" >&2; exit 1; }
     owner="${url#https://github.com/}"
     owner="${owner%%/*}"
     repo="${owner,,}/psboot-asahi"
     token="$(curl -fsSL "https://ghcr.io/token?scope=repository:$repo:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
-    manifest="$(curl -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
-        "https://ghcr.io/v2/$repo/manifests/${rev::12}")"
     mkdir -p "$1"
+    curl -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+        -o "$1/manifest.json" "https://ghcr.io/v2/$repo/manifests/$pin"
+    echo "${pin#sha256:}  $1/manifest.json" | sha256sum -c --quiet
+    manifest="$(cat "$1/manifest.json")"
+    rm "$1/manifest.json"
     for f in m1n1.bin u-boot-nodtb.bin; do
         # Each layer's digest comes before its title.
         digest="$(sed 's/"digest":/\n/g' <<<"$manifest" | grep -F "\"org.opencontainers.image.title\":\"$f\"" |

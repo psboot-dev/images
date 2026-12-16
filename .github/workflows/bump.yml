@@ -50,7 +50,9 @@ jobs:
           echo "old=$old" >> "$GITHUB_OUTPUT"
           if [ -z "$new" ]; then echo "no newer commit on psboot-ps5's main has its artifact"; exit 0; fi
           echo "psboot-ps5 $old -> $new"
-          echo "$url $new" > build/ps5/psboot-ps5.rev
+          # The second line: the artifact's manifest digest, which images checks after the pull.
+          skopeo inspect --raw "docker://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-ps5:${new::12}" > "$RUNNER_TEMP/manifest.json"
+          printf '%s %s\nsha256:%s\n' "$url" "$new" "$(sha256sum < "$RUNNER_TEMP/manifest.json" | cut -d' ' -f1)" > build/ps5/psboot-ps5.rev
           echo "new=$new" >> "$GITHUB_OUTPUT"
       - name: The psboot-ps5-bump pull request
         if: github.event_name != 'pull_request' && steps.rev.outputs.new != ''
@@ -110,7 +112,9 @@ jobs:
           if [ -z "$new" ]; then echo "no newer commit on psboot-asahi's main has its artifact"; exit 0; fi
           if [ "$now" = "$(files "$old" 2>/dev/null)" ]; then echo "psboot-asahi's files at ${new::12} are those at ${old::12}"; exit 0; fi
           echo "psboot-asahi $old -> $new"
-          echo "$url $new" > build/asahi/psboot-asahi.rev
+          # The second line: the artifact's manifest digest, which the asahi images fetch it by.
+          skopeo inspect --raw "docker://ghcr.io/${owner,,}/psboot-asahi:${new::12}" > "$RUNNER_TEMP/manifest.json"
+          printf '%s %s\nsha256:%s\n' "$url" "$new" "$(sha256sum < "$RUNNER_TEMP/manifest.json" | cut -d' ' -f1)" > build/asahi/psboot-asahi.rev
           echo "new=$new" >> "$GITHUB_OUTPUT"
       - name: The psboot-asahi-bump pull request
         if: github.event_name != 'pull_request' && steps.rev.outputs.new != ''
