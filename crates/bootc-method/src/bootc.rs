@@ -114,14 +114,10 @@ pub fn install(i: &Install) -> Res {
         mkfs_esp(esp)?;
     }
     let kept = i.shared_esp.map(shared::before).transpose()?;
-    log(&format!("making a {} file system on {}", i.fs.name, i.part));
-    run(&format!("mkfs.{}", i.fs.name), &[i.fs.mkfs, &[i.part]].concat())?;
-    // The new file systems' change events, before bootc looks at them.
-    ok("udevadm", &["settle", "--timeout=10"]);
-    mount_target(i.part, i.fs)?;
-    deploy(i)?;
-    if let (Some(esp), Some(kept)) = (i.shared_esp, &kept) {
-        shared::after(esp, kept)?;
+    let made = root(i);
+    match &kept {
+        Some(kept) => kept.after(made)?,
+        None => made?,
     }
     // bootc leaves it read-only; the installer labels it.
     run("mount", &["-o", "remount,rw", TARGET])?;
@@ -139,6 +135,16 @@ pub fn install(i: &Install) -> Res {
         }
     };
     write_tree(&tree)
+}
+
+/// The root's file system, mounted at [`TARGET`], and bootc's install onto it.
+fn root(i: &Install) -> Res {
+    log(&format!("making a {} file system on {}", i.fs.name, i.part));
+    run(&format!("mkfs.{}", i.fs.name), &[i.fs.mkfs, &[i.part]].concat())?;
+    // The new file systems' change events, before bootc looks at them.
+    ok("udevadm", &["settle", "--timeout=10"]);
+    mount_target(i.part, i.fs)?;
+    deploy(i)
 }
 
 /// An ostree root's boot entry, which stage-1 boots it by.

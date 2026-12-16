@@ -1,11 +1,12 @@
 //! `install --shared-esp ESP`: composefs's kernels and entries on an ESP that holds the platform's loader (psboot's,
 //! on a Mac) and keeps it. It is never formatted; bootc's `bootctl install` writes nothing there ([`Bootctl`]); and
-//! every file that was on it before bootc ran is there after it, the same, or the install fails.
+//! every file that was on it before bootc ran is there after it, the same (put back from a copy if bootc changed it),
+//! or the install fails.
 use crate::sys::{Res, log, output, probe, with_mounted_as};
 use std::ffi::CString;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// The least room free on the shared ESP: a kernel and its initrd are about 80 MB, and an upgrade keeps up to three
@@ -23,21 +24,39 @@ const RW: &[&str] = &["-o", "nodev,nosuid,noexec"];
 /// Each file on the ESP, from its top, and its SHA-256.
 pub type Files = Vec<(String, String)>;
 
+/// The ESP's files as they were before bootc, and a copy of each in a directory in /tmp, removed when this goes.
+pub struct Kept {
+    esp: String,
+    files: Files,
+    copy: PathBuf,
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.copy);
+    }
+}
+
 /// Before anything is written: `esp` is FAT, no system's entries are there, no loader.conf, and [`ROOM`] is free.
-/// Its files and their hashes.
-pub fn before(esp: &str) -> Res<Files> {
+/// Its files, their hashes and their copies.
+pub fn before(esp: &str) -> Res<Kept> {
     match probe(esp)?.0.as_str() {
         "vfat" => {}
         k => return Err(format!("{esp} has {k}, not FAT: not an ESP; not installing")),
     }
-    let mut files = vec![];
+    let copy = Path::new("/tmp").join(format!("method.esp.{}", std::process::id()));
+    let mut kept = Kept { esp: esp.into(), files: vec![], copy };
     with_mounted_as(esp, RO, |top| {
         refused(top, free(top)?).map_err(|e| format!("{esp}: {e}; not installing"))?;
-        files = hashed(top)?;
+        kept.files =
+            copied(top, &kept.copy).map_err(|e| format!("{esp}: no copy of its files: {e}; not installing"))?;
         Ok(())
     })?;
-    log(&format!("{esp}: {} files, each to be there as it is after bootc", files.len()));
-    Ok(files)
+    log(&format!(
+        "{esp}: {} files, each to be there as it is after bootc; a copy of each is kept until then",
+        kept.files.len()
+    ));
+    Ok(kept)
 }
 
 /// Why an ESP mounted at `top` with `free` bytes free takes no composefs system.
@@ -98,39 +117,94 @@ fn hashed(top: &Path) -> Res<Files> {
     files(top)?.into_iter().map(|f| sha256(&top.join(&f)).map(|h| (f, h))).collect()
 }
 
+/// Every file under `top` copied to `to`, a new directory only root can read (the ESP may hold the loader's Wi-Fi
+/// passwords), and the copies' hashes: what is put back is what is compared.
+fn copied(top: &Path, to: &Path) -> Res<Files> {
+    let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    fs::DirBuilder::new().mode(0o700).create(to).map_err(|e| io(to, e))?;
+    for f in files(top)? {
+        let dst = to.join(&f);
+        let dir = dst.parent().unwrap_or(to);
+        fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
+        fs::copy(top.join(&f), &dst).map_err(|e| io(&dst, e))?;
+    }
+    hashed(to)
+}
+
 /// The files of `was` that are not on the ESP at `top` as they were.
 fn changed(top: &Path, was: &Files) -> Vec<String> {
     let differs = |(f, h): &&(String, String)| sha256(&top.join(f)).ok().as_ref() != Some(h);
     was.iter().filter(differs).map(|(f, _)| f.clone()).collect()
 }
 
-/// After bootc: every file of `was` there as it was, and bootc's entries there. A loader.conf bootc put there (there
-/// was none, [`refused`]) is removed: the platform's loader reads it, for every system on the ESP.
-pub fn after(esp: &str, was: &Files) -> Res {
-    let mut conf = false;
-    with_mounted_as(esp, RO, |top| {
-        let changed = changed(top, was);
-        if !changed.is_empty() {
+impl Kept {
+    /// Puts `changed` back on the ESP at `top` from their copies. Those that are still not as they were.
+    fn put_back(&self, top: &Path, changed: &[String]) -> Vec<String> {
+        for f in changed {
+            let to = top.join(f);
+            let copy = fs::create_dir_all(to.parent().unwrap_or(top)).and_then(|_| fs::copy(self.copy.join(f), &to));
+            if let Err(e) = copy {
+                log(&format!("{}: {f}: not put back: {e}", self.esp));
+            }
+        }
+        self::changed(top, &self.files)
+    }
+
+    /// After bootc, however it went (`bootc`): each file that is not as it was is put back from its copy, and a
+    /// loader.conf bootc put there (there was none, [`refused`]) is removed: the platform's loader reads it, for
+    /// every system on the ESP. bootc's failure stays the failure; a bootc that was done must have left its entries.
+    pub fn after(&self, bootc: Res) -> Res {
+        let ours = self.as_it_was(bootc.is_ok());
+        match (bootc, ours) {
+            (Err(b), Err(o)) => Err(format!("{b}; and {o}")),
+            (b, o) => b.and(o),
+        }
+    }
+
+    fn as_it_was(&self, done: bool) -> Res {
+        let esp = self.esp.as_str();
+        let (mut changed, mut conf, mut entries) = (vec![], false, false);
+        let mut look = |top: &Path| {
+            changed = self::changed(top, &self.files);
+            conf = top.join(LOADER_CONF).exists();
+            entries = has_conf(&top.join(ENTRIES));
+            Ok(())
+        };
+        // A bootc that failed may have left the ESP mounted, writable: read-only is refused then.
+        with_mounted_as(esp, RO, &mut look).or_else(|_| with_mounted_as(esp, RW, &mut look))?;
+        let (mut left, mut written) = (changed.clone(), Ok(()));
+        if !changed.is_empty() || conf {
+            written = with_mounted_as(esp, RW, |top| {
+                left = self.put_back(top, &changed);
+                match conf {
+                    true => fs::remove_file(top.join(LOADER_CONF)).map_err(|e| format!("{esp}: {LOADER_CONF}: {e}")),
+                    false => Ok(()),
+                }
+            });
+        }
+        if !left.is_empty() {
             return Err(format!(
-                "bootc changed or removed what was on {esp}, which it was to keep: {}; check them before you start \
-                 from it",
-                changed.join(", ")
+                "bootc changed or removed what was on {esp}, which it was to keep, and these could not be put back: \
+                 {}; check them before you start from it",
+                left.join(", ")
             ));
         }
-        if !has_conf(&top.join(ENTRIES)) {
-            return Err(format!("bootc wrote no boot entry in {ENTRIES} on {esp}"));
+        written?;
+        if conf {
+            log(&format!("{esp}: the image's {LOADER_CONF} removed: it would be the loader's for every system there"));
         }
-        conf = top.join(LOADER_CONF).exists();
-        Ok(())
-    })?;
-    if conf {
-        with_mounted_as(esp, RW, |top| {
-            fs::remove_file(top.join(LOADER_CONF)).map_err(|e| format!("{esp}: {LOADER_CONF}: {e}"))
-        })?;
-        log(&format!("{esp}: the image's {LOADER_CONF} removed: it would be the loader's for every system there"));
+        match changed.is_empty() {
+            true => log(&format!("{esp}: its {} files are as they were", self.files.len())),
+            false => log(&format!(
+                "{esp}: bootc changed or removed {}, which it was to keep: put back as they were",
+                changed.join(", ")
+            )),
+        }
+        match done && !entries {
+            true => Err(format!("bootc wrote no boot entry in {ENTRIES} on {esp}")),
+            false => Ok(()),
+        }
     }
-    log(&format!("{esp}: its {} files as they were, and the new system's entries beside them", was.len()));
-    Ok(())
 }
 
 /// A directory with a `bootctl` for bootc to find first in PATH: `install` and `update` (systemd-boot itself)
@@ -227,6 +301,37 @@ mod tests {
         fs::write(t.join("m1n1/boot.bin"), "other").unwrap();
         fs::remove_file(t.join("EFI/BOOT/BOOTAA64.EFI")).unwrap();
         assert_eq!(changed(&t, &was), ["EFI/BOOT/BOOTAA64.EFI", "m1n1/boot.bin"]);
+        fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
+    fn put_back() {
+        let t = std::env::temp_dir().join(format!("bootc-method-put-back-{}", std::process::id()));
+        let (esp, copy) = (t.join("esp"), t.join("copy"));
+        fs::create_dir_all(esp.join("EFI/BOOT")).unwrap();
+        fs::create_dir_all(esp.join("m1n1")).unwrap();
+        fs::write(esp.join("EFI/BOOT/BOOTAA64.EFI"), "psboot").unwrap();
+        fs::write(esp.join("m1n1/boot.bin"), "m1n1").unwrap();
+        fs::write(esp.join("same"), "same").unwrap();
+        let kept = Kept { esp: "esp".into(), files: copied(&esp, &copy).unwrap(), copy: copy.clone() };
+        assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o700);
+        // What a bootc that failed half way leaves: a file changed, a directory gone, files of its own.
+        fs::write(esp.join("m1n1/boot.bin"), "other").unwrap();
+        fs::remove_dir_all(esp.join("EFI")).unwrap();
+        fs::create_dir_all(esp.join("loader/entries")).unwrap();
+        fs::write(esp.join("loader/entries/new.conf"), "title new\n").unwrap();
+        let changed = changed(&esp, &kept.files);
+        assert_eq!(changed, ["EFI/BOOT/BOOTAA64.EFI", "m1n1/boot.bin"]);
+        assert!(kept.put_back(&esp, &changed).is_empty());
+        let read = |f: &str| fs::read_to_string(esp.join(f)).unwrap();
+        assert_eq!((read("EFI/BOOT/BOOTAA64.EFI"), read("m1n1/boot.bin")), ("psboot".into(), "m1n1".into()));
+        assert_eq!(read("loader/entries/new.conf"), "title new\n");
+        // A directory where the file was is not removed: the file is named.
+        fs::remove_file(esp.join("same")).unwrap();
+        fs::create_dir(esp.join("same")).unwrap();
+        assert_eq!(kept.put_back(&esp, &["same".into()]), ["same"]);
+        drop(kept);
+        assert!(!copy.exists());
         fs::remove_dir_all(&t).unwrap();
     }
 
