@@ -13,7 +13,7 @@ var_entries() {
 added_record() {
     mkdir -p "$2"
     var_entries "$1" > "$2/var"
-    cp "$1/etc/passwd" "$1/etc/group" "$2/"
+    cp -- "$1/etc/passwd" "$1/etc/group" "$2/"
 }
 
 # <root> <dir>: sysusers.d lines for the users and groups the build added that none has yet, with their ids, and

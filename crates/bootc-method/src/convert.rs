@@ -191,6 +191,7 @@ fn carry_etc(old: &Path, base: &Path, new: &Path) -> Res {
         let o = Command::new("cp")
             .args(["-a", "--parents", "-t"])
             .arg(new)
+            .arg("--")
             .args(chunk)
             .current_dir(old)
             .output()
@@ -847,6 +848,20 @@ mod tests {
         assert!(resume_move(&m).is_err());
         assert!(m.join("ps5-composefs.tmp/state").is_dir() && m.join("ps5-ostree/ostree").is_dir());
         fs::remove_dir_all(&m).unwrap();
+    }
+
+    #[test]
+    fn etc_named_like_an_option() {
+        let d = std::env::temp_dir().join(format!("ps5-convert-etc-dash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (old, base, new) = (d.join("old/etc"), d.join("old/usr/etc"), d.join("new/etc"));
+        for etc in [&old, &base, &new] {
+            fs::create_dir_all(etc).unwrap();
+        }
+        fs::write(old.join("-n"), "kept").unwrap();
+        carry_etc(&old, &base, &new).unwrap();
+        assert_eq!(fs::read_to_string(new.join("-n")).unwrap(), "kept");
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
