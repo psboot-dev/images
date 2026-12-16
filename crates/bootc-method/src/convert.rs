@@ -3,7 +3,7 @@
 //! the platform makes after the root when there is none), or both. The old install stays in /ps5-ostree, ext4's
 //! copy in ext2_saved, until `--finish`. Runs in the runtime, which has the tools.
 use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET, image_ref};
-use crate::sys::{Res, ask, live, log, ok, out, platform, probe, run, unused, with_mounted, with_mounted_as};
+use crate::sys::{Res, ask, live, log, ok, out, platform_program, probe, run, unused, with_mounted, with_mounted_as};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
@@ -442,6 +442,10 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         return Err("--source: only another backend installs an image".into());
     }
     let shrink = d.shrink_for_esp.filter(|_| p.shrink);
+    if shrink.is_some() {
+        // The ESP after the root is the installer's to make: asked for before anything shrinks.
+        platform_program().map_err(|e| format!("{e}: nothing would make the ESP"))?;
+    }
     let image = match p.backend {
         Some(_) => {
             let mut old = None;
@@ -499,7 +503,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
             })?;
         }
         // The platform's: the partition table, and the kernel told.
-        platform(&["esp"])?;
+        live(&platform_program()?, &["esp"])?;
     }
     match p.fs {
         Some(FsStep::ToBtrfs) => {

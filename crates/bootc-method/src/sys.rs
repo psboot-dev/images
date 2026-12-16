@@ -114,18 +114,36 @@ pub fn with_mounted_as(dev: &str, opts: &[&str], f: impl FnOnce(&Path) -> Res) -
     r
 }
 
-/// The installer's step for what the method cannot do itself (the method contract's METHOD_PLATFORM); none
-/// where it names none.
+/// The installer's program for what the method cannot do itself (the method contract's METHOD_PLATFORM).
+pub fn platform_program() -> Res<String> {
+    named(std::env::var("METHOD_PLATFORM").ok())
+}
+
+fn named(program: Option<String>) -> Res<String> {
+    program
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "METHOD_PLATFORM is not set: the installer's steps cannot be run".into())
+}
+
+/// A step of [`platform_program`]; none where the installer names no program.
 pub fn platform(step: &[&str]) -> Res {
-    match std::env::var("METHOD_PLATFORM") {
-        Ok(p) if !p.is_empty() => live(&p, step),
-        _ => Ok(()),
+    match platform_program() {
+        Ok(p) => live(&p, step),
+        Err(_) => Ok(()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn platform_programs() {
+        assert_eq!(named(Some("/run/psboot-install/platform".into())).as_deref(), Ok("/run/psboot-install/platform"));
+        for none in [None, Some(String::new())] {
+            assert!(named(none).unwrap_err().starts_with("METHOD_PLATFORM is not set"));
+        }
+    }
 
     #[test]
     fn probes() {
