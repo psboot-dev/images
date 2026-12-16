@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 const SAVED: &str = "ext2_saved";
+/// In [`old_dir`], beside the old install: its /etc changes are in the new deployment ([`carry_etc_once`]).
+const ETC_CARRIED: &str = ".convert-etc-carried";
 /// Top-level entries that are not the new install's.
 const KEEP: [&str; 6] = ["ps5-ostree", "ps5-composefs", "ps5-ostree.tmp", "ps5-composefs.tmp", SAVED, "lost+found"];
 
@@ -199,6 +201,22 @@ fn carry_etc(old: &Path, base: &Path, new: &Path) -> Res {
         }
     }
     Ok(())
+}
+
+/// [`carry_etc`], once: `done`, a file made when it is through, says so to a later run, which leaves the new /etc as
+/// the user has it by then.
+fn carry_etc_once(done: &Path, old: &Path, base: &Path, new: &Path) -> Res {
+    if done.exists() {
+        log("/etc: the old install's changes came along in an earlier run; not again");
+        return Ok(());
+    }
+    carry_etc(old, base, new)?;
+    // What was copied is on the disk before the file that says so.
+    let dir = File::open(new).map_err(err(new))?;
+    if unsafe { libc::syncfs(dir.as_raw_fd()) } != 0 {
+        return Err(format!("{}: {}", new.display(), io::Error::last_os_error()));
+    }
+    File::create(done).map(drop).map_err(err(done))
 }
 
 const FS_IOC_GETFLAGS: libc::Ioctl = 0x8008_6601u32 as _;
@@ -541,6 +559,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
 
     if deployment(t, b.to).is_none_or(|d| !d.join("etc").is_dir()) {
         // A run that stopped in bootc install: start that over.
+        let _ = fs::remove_file(old_root.join(ETC_CARRIED));
         unlock_ostree(t)?;
         for e in new_entries(t)? {
             remove(&e)?;
@@ -589,7 +608,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             dep.join("usr/etc")
         }
     };
-    carry_etc(&od.join("etc"), &base, &dep.join("etc"))?;
+    carry_etc_once(&old_root.join(ETC_CARRIED), &od.join("etc"), &base, &dep.join("etc"))?;
 
     let old_var = old_root.join(&old.var);
     let new_var = var_of(t, &dep, b.to);
@@ -660,6 +679,7 @@ fn put_back(m: &Path, from: Backend, old: &Old) -> Res {
     for e in new_entries(m)? {
         remove(&e)?;
     }
+    let _ = fs::remove_file(old_root.join(ETC_CARRIED));
     for e in fs::read_dir(&old_root).map_err(err(&old_root))?.flatten() {
         fs::rename(e.path(), m.join(e.file_name())).map_err(err(&e.path()))?;
     }
@@ -830,6 +850,25 @@ mod tests {
     }
 
     #[test]
+    fn etc_carried_once() {
+        let d = std::env::temp_dir().join(format!("ps5-convert-etc-once-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (old, base, new, done) = (d.join("old/etc"), d.join("old/usr/etc"), d.join("new/etc"), d.join("done"));
+        for (etc, shadow) in [(&old, "old password"), (&base, "image"), (&new, "image")] {
+            fs::create_dir_all(etc).unwrap();
+            fs::write(etc.join("shadow"), shadow).unwrap();
+        }
+        carry_etc_once(&done, &old, &base, &new).unwrap();
+        assert_eq!(fs::read_to_string(new.join("shadow")).unwrap(), "old password");
+        assert!(done.is_file());
+        // The new system was started and the password changed there: convert again keeps it.
+        fs::write(new.join("shadow"), "new password").unwrap();
+        carry_etc_once(&done, &old, &base, &new).unwrap();
+        assert_eq!(fs::read_to_string(new.join("shadow")).unwrap(), "new password");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn esp_files() {
         let m = Path::new("/mnt");
         assert_eq!(esp_file(m, " /EFI/Linux/a/vmlinuz "), Some(m.join("EFI/Linux/a/vmlinuz")));
@@ -846,6 +885,7 @@ mod tests {
         fs::create_dir_all(old.join("state/deploy/abc")).unwrap();
         fs::create_dir_all(old.join("state/os/default")).unwrap();
         fs::create_dir_all(old.join("composefs")).unwrap();
+        fs::write(old.join(ETC_CARRIED), "").unwrap();
         let dep = m.join("ostree/deploy/default/deploy/123.0");
         fs::create_dir_all(dep.join("etc")).unwrap();
         fs::write(dep.with_extension("0.origin"), "").unwrap();
