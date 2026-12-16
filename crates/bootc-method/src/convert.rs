@@ -10,6 +10,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 const SAVED: &str = "ext2_saved";
 /// In [`old_dir`], beside the old install: its /etc changes are in the new deployment ([`carry_etc_once`]).
@@ -55,11 +56,61 @@ fn err(p: &Path) -> impl Fn(io::Error) -> String + '_ {
     move |e| format!("{}: {e}", p.display())
 }
 
-fn old_install(root: &Path, b: Backend) -> Res<Old> {
+fn old_install(root: &Path, b: Backend, entries: &[Entry]) -> Res<Old> {
     match b {
         Backend::Ostree => ostree_install(root),
-        Backend::Composefs => composefs_install(root),
+        Backend::Composefs => composefs_install(root, entries),
     }
+}
+
+/// A composefs boot entry on the ESP: its sort-key, and the deployment its options name.
+type Entry = (Option<String>, String);
+
+/// The deployment a composefs entry's options name, as state/deploy has it: `composefs=<id>` or
+/// `composefs.digest=<algorithm>:<id>`.
+fn composefs_id(options: &str) -> Option<String> {
+    options.split_whitespace().find_map(|a| match a.split_once('=')? {
+        ("composefs" | "composefs.digest", d) => d.trim_start_matches('?').rsplit(':').next().map(String::from),
+        _ => None,
+    })
+}
+
+/// The composefs entries in `dir`, an ESP's loader/entries.
+fn composefs_entries(dir: &Path) -> Vec<Entry> {
+    let mut v = vec![];
+    let files = fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    for f in files.filter(|f| f.extension().is_some_and(|x| x == "conf")) {
+        let text = fs::read_to_string(f).unwrap_or_default();
+        let field = |k: &str| text.lines().find_map(|l| l.strip_prefix(k).map(|v| v.trim().to_string()));
+        if let Some(id) = field("options ").as_deref().and_then(composefs_id) {
+            v.push((field("sort-key "), id));
+        }
+    }
+    v
+}
+
+/// The composefs entries on `esp`, which say which deployment is started by default.
+fn esp_entries(esp: &str) -> Vec<Entry> {
+    let mut v = vec![];
+    let read = with_mounted_as(esp, &["-o", "ro"], |m| {
+        v = composefs_entries(&m.join("loader/entries"));
+        Ok(())
+    });
+    if read.is_err() || v.is_empty() {
+        log(&format!("{esp}: no composefs boot entry read there: the old install's newest deployment is taken"));
+    }
+    v
+}
+
+/// Of `deployments`, state/deploy's with the time each was made, the one started by default: the loader's first
+/// entry is the one with the lowest sort-key, and one with a sort-key is before one without. A deployment no entry
+/// names (an upgrade not started yet) is not it. The newest among equals, and where no entry names any.
+fn default_deployment(mut deployments: Vec<(String, SystemTime)>, entries: &[Entry]) -> Option<String> {
+    let rank = |id: &str| entries.iter().filter(|e| e.1 == id).map(|e| (e.0.is_none(), e.0.as_deref())).min();
+    if deployments.iter().any(|d| rank(&d.0).is_some()) {
+        deployments.retain(|d| rank(&d.0).is_some());
+    }
+    deployments.into_iter().min_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then(b.1.cmp(&a.1))).map(|d| d.0)
 }
 
 /// The highest version BLS entry's deployment, as ostree boots by default.
@@ -100,18 +151,15 @@ fn ostree_install(root: &Path) -> Res<Old> {
     Ok(Old { deploy, var, image: image_ref(&origin), options, packages })
 }
 
-/// The newest deployment in state/deploy (its entries are on the ESP).
-fn composefs_install(root: &Path) -> Res<Old> {
+/// The deployment in state/deploy that `entries`, the ESP's, start by default ([`default_deployment`]).
+fn composefs_install(root: &Path, entries: &[Entry]) -> Res<Old> {
     let dir = root.join("state/deploy");
-    let mut best: Option<(std::time::SystemTime, String)> = None;
+    let mut all = vec![];
     for e in fs::read_dir(&dir).map_err(err(&dir))?.flatten().filter(|e| e.path().is_dir()) {
-        let id = e.file_name().to_string_lossy().into_owned();
         let t = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-        if best.as_ref().is_none_or(|b| t > b.0) {
-            best = Some((t, id));
-        }
+        all.push((e.file_name().to_string_lossy().into_owned(), t));
     }
-    let id = best.ok_or_else(|| format!("no deployment in {}", dir.display()))?.1;
+    let id = default_deployment(all, entries).ok_or_else(|| format!("no deployment in {}", dir.display()))?;
     let deploy = Path::new("state/deploy").join(&id);
     let origin = fs::read_to_string(root.join(&deploy).join(format!("{id}.origin"))).unwrap_or_default();
     // composefs writes `key = value`.
@@ -442,6 +490,10 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         return Err("--source: only another backend installs an image".into());
     }
     let shrink = d.shrink_for_esp.filter(|_| p.shrink);
+    let entries = match backend_now {
+        Backend::Composefs if p.backend.is_some() => esp_entries(&d.esp),
+        _ => vec![],
+    };
     if shrink.is_some() {
         // The ESP after the root is the installer's to make: asked for before anything shrinks.
         platform_program().map_err(|e| format!("{e}: nothing would make the ESP"))?;
@@ -451,7 +503,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
             let mut old = None;
             with_mounted_as(root, &["-o", "ro"], |m| {
                 let at = if half.is_some() { m.join(old_dir(backend_now)) } else { m.to_path_buf() };
-                old = Some(old_install(&at, backend_now)?);
+                old = Some(old_install(&at, backend_now, &entries)?);
                 Ok(())
             })?;
             let old = old.unwrap();
@@ -528,7 +580,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         live("tune2fs", &["-O", "verity", root])?;
     }
     let source = w.source.as_deref();
-    let b = Beside { image: &image, source, root, esp: &d.esp, fs, from: backend_now, to };
+    let b = Beside { image: &image, source, root, esp: &d.esp, fs, from: backend_now, to, entries: &entries };
     beside(&b, d.format_esp)?;
     if to == Backend::Composefs && !d.format_esp {
         // bootctl put systemd-boot on an ESP that is the platform's loader's too: the new install's tree, for it.
@@ -549,6 +601,8 @@ struct Beside<'a> {
     fs: &'static Filesystem,
     from: Backend,
     to: Backend,
+    /// The old install's boot entries, where they are on the ESP.
+    entries: &'a [Entry],
 }
 
 /// The install beside the old one, whose /etc changes and /var come along; each step skipped when done.
@@ -560,7 +614,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
     if !old_root.exists() {
         move_old(t, b.from)?;
     }
-    let old = old_install(&old_root, b.from)?;
+    let old = old_install(&old_root, b.from, b.entries)?;
 
     if deployment(t, b.to).is_none_or(|d| !d.join("etc").is_dir()) {
         // A run that stopped in bootc install: start that over.
@@ -651,7 +705,7 @@ pub fn rollback(d: &Drive, yes: bool) -> Res {
             return Err("no old install waits there: --filesystem ext4 brings back ext4".into());
         };
         let old_root = m.join(old_dir(from));
-        let old = old_install(&old_root, from)?;
+        let old = old_install(&old_root, from, &[])?;
         let to = other(from);
         dropped = Some(to);
         ask(
@@ -700,7 +754,7 @@ pub fn finish(d: &Drive, yes: bool) -> Res {
             if deployment(m, other(from)).is_none() {
                 return Err(format!("no {} deployment: run convert first", other(from).name()));
             }
-            let old = old_install(&old_root, from)?;
+            let old = old_install(&old_root, from, &[])?;
             if old_root.join(&old.var).is_dir() {
                 return Err(format!("{} is still there: run convert again to move /var", old.var.display()));
             }
@@ -888,6 +942,39 @@ mod tests {
     }
 
     #[test]
+    fn composefs_default() {
+        let at = |s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        let deployments = || vec![("staged".to_string(), at(30)), ("old".into(), at(10)), ("new".into(), at(20))];
+        let e = |key: Option<&str>, id: &str| (key.map(String::from), id.to_string());
+        let default = |entries: &[Entry]| default_deployment(deployments(), entries);
+        // An upgrade that was not started yet is the newest directory, and no entry's.
+        assert_eq!(
+            default(&[e(Some("bootc-fedora-1"), "old"), e(Some("bootc-fedora-0"), "new")]).as_deref(),
+            Some("new")
+        );
+        assert_eq!(
+            default(&[e(Some("bootc-fedora-0"), "old"), e(Some("bootc-fedora-1"), "new")]).as_deref(),
+            Some("old")
+        );
+        assert_eq!(default(&[e(None, "new"), e(Some("z"), "old")]).as_deref(), Some("old"));
+        assert_eq!(default(&[e(None, "old"), e(None, "new")]).as_deref(), Some("new"));
+        assert_eq!(default(&[e(Some("a"), "gone")]).as_deref(), Some("staged"));
+        assert_eq!(default(&[]).as_deref(), Some("staged"));
+        assert_eq!(default_deployment(vec![], &[e(Some("a"), "gone")]), None);
+
+        assert_eq!(composefs_id("root=UUID=1 rw composefs=ab quiet").as_deref(), Some("ab"));
+        assert_eq!(composefs_id("composefs.digest=v1-sha512-12:fed").as_deref(), Some("fed"));
+        assert_eq!(composefs_id("root=UUID=1 ostree=/ostree/boot.1/default/a/0"), None);
+        let d = std::env::temp_dir().join(format!("ps5-convert-entries-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("a.conf"), "title A\nsort-key bootc-fedora-0\noptions root=UUID=1 rw composefs=ab\n").unwrap();
+        fs::write(d.join("other.conf"), "title Other\noptions root=UUID=2\n").unwrap();
+        fs::write(d.join("b.conf.bak"), "options composefs=cd\n").unwrap();
+        assert_eq!(composefs_entries(&d), [e(Some("bootc-fedora-0"), "ab")]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn esp_files() {
         let m = Path::new("/mnt");
         assert_eq!(esp_file(m, " /EFI/Linux/a/vmlinuz "), Some(m.join("EFI/Linux/a/vmlinuz")));
@@ -913,7 +1000,7 @@ mod tests {
         fs::create_dir(m.join("lost+found")).unwrap();
         assert_eq!(ostree_deployments(&m).collect::<Vec<_>>(), [dep]);
 
-        let o = old_install(&old, Backend::Composefs).unwrap();
+        let o = old_install(&old, Backend::Composefs, &[]).unwrap();
         put_back(&m, Backend::Composefs, &o).unwrap();
         let mut top: Vec<_> = fs::read_dir(&m).unwrap().map(|e| e.unwrap().file_name()).collect();
         top.sort();
