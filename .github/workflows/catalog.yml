@@ -1,8 +1,3 @@
-          # The PS5 boot files the payload takes: the artifact build/ps5/psboot-ps5.rev pins, by its digest.
-          { read -r p5url _; read -r p5digest; } < build/ps5/psboot-ps5.rev
-          p5owner="${p5url%/*}"
-          boot_files="ghcr.io/$(tr "[:upper:]" "[:lower:]" <<< "${p5owner##*/}")/psboot-ps5@$p5digest"
-          [[ $p5digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::build/ps5/psboot-ps5.rev has no digest"; exit 1; }
 name: catalog
 
 # The image lists by platform (ps5, asahi) on Pages (https://images.psboot.dev/catalog.json, version 3), the
@@ -69,6 +64,11 @@ jobs:
             fi
           done
           [ -n "$runtime" ] || echo "::warning::no $image:latest yet: the catalog names no runtime"
+          # The PS5 boot files the payload takes: the artifact build/ps5/psboot-ps5.rev pins, by its digest.
+          { read -r p5url _; read -r p5digest; } < build/ps5/psboot-ps5.rev
+          p5owner="${p5url%/*}"
+          boot_files="ghcr.io/$(tr "[:upper:]" "[:lower:]" <<< "${p5owner##*/}")/psboot-ps5@$p5digest"
+          [[ $p5digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::build/ps5/psboot-ps5.rev has no digest"; exit 1; }
           # An images entry's tag is its base's (bazzite:stable -> ps5-bazzite:stable).
           up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
           # A per_release entry's releases: the tags its image has that name one, latest and all-digit ones but a date
