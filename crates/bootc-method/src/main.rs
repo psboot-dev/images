@@ -23,7 +23,8 @@ Usage (on the PS5: sudo ps5-install method convert --target m2|usb ..., which na
                         convert a root in place (the M.2 SSD's from the USB drive's Linux, or the other way):
                         ext4 to btrfs; btrfs back to the ext4 in ext2_saved, losing what was written since;
                         or to another backend, installing IMAGE (default: the one the root follows) beside
-                        the old install, with its /var and /etc changes
+                        the old install, with its /var and /etc changes, and the kernel arguments added to
+                        an ostree install
   convert DRIVE --rollback   go back to the old install (the file system stays)
   convert DRIVE --finish     delete the old install and ext4's copy
   -y, --yes             do not ask

@@ -1,7 +1,8 @@
 //! A root converted in place, on the devices the installer names: ext4 to btrfs (btrfs-convert), ostree to
-//! composefs (the image installed beside the old install, whose /var and changes to /etc come along, with an ESP
-//! the platform makes after the root when there is none), or both. The old install stays in /ps5-ostree, ext4's
-//! copy in ext2_saved, until `--finish`. Runs in the runtime, which has the tools.
+//! composefs (the image installed beside the old install, whose /var and changes to /etc come along, as do the
+//! kernel arguments added to an ostree install, with an ESP the platform makes after the root when there is none),
+//! or both. The old install stays in /ps5-ostree, ext4's copy in ext2_saved, until `--finish`. Runs in the runtime,
+//! which has the tools.
 use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET, image_ref};
 use crate::sys::{Res, ask, live, log, ok, out, platform_program, probe, run, unused, with_mounted, with_mounted_as};
 use std::fs::{self, File};
@@ -50,6 +51,8 @@ struct Old {
     image: Option<String>,
     options: String,
     packages: String,
+    /// The kernel arguments that were added to it ([`added_args`]), or why they cannot be told.
+    added: Res<Vec<String>>,
 }
 
 fn err(p: &Path) -> impl Fn(io::Error) -> String + '_ {
@@ -148,7 +151,72 @@ fn ostree_install(root: &Path) -> Res<Old> {
         .collect::<Vec<_>>()
         .join(" ");
     let var = Path::new("ostree/deploy").join(stateroot).join("var");
-    Ok(Old { deploy, var, image: image_ref(&origin), options, packages })
+    let added = image_args(&root.join(&deploy)).and_then(|image| added_args(&options, &image));
+    Ok(Old { deploy, var, image: image_ref(&origin), options, packages, added })
+}
+
+/// The strings of the TOML array `key = [...]` in `t`, none where it has no such key; an error where it is not an
+/// array of plain strings (one with an escape is bootc's to read).
+fn toml_strings(t: &str, key: &str) -> Res<Vec<String>> {
+    let Some(at) = t.lines().position(|l| l.split('=').next().is_some_and(|k| k.trim() == key)) else {
+        return Ok(vec![]);
+    };
+    let rest = t.lines().skip(at).collect::<Vec<_>>().join("\n");
+    let bad = || format!("{key} is not an array of plain strings");
+    let array = rest.split_once('=').and_then(|(_, v)| v.trim_start().strip_prefix('[')).ok_or_else(bad)?;
+    let (mut c, mut out) = (array.chars(), vec![]);
+    loop {
+        match c.next().ok_or_else(bad)? {
+            ']' => return Ok(out),
+            '#' => drop(c.by_ref().find(|&x| x == '\n')),
+            q @ ('"' | '\'') => {
+                let s: String = c.by_ref().take_while(|&x| x != q).collect();
+                if q == '"' && s.contains('\\') {
+                    return Err(bad());
+                }
+                out.push(s);
+            }
+            x if x == ',' || x.is_whitespace() => {}
+            _ => return Err(bad()),
+        }
+    }
+}
+
+/// The kernel arguments the image of the deployment at `dep` sets on this machine: its kargs.d's and its install
+/// configuration's.
+fn image_args(dep: &Path) -> Res<Vec<String>> {
+    if !dep.join("usr/lib").is_dir() {
+        return Err(format!("{} has no /usr/lib to read its image's from", dep.display()));
+    }
+    let mut args = vec![];
+    for dir in ["usr/lib/bootc/kargs.d", "usr/lib/bootc/install"] {
+        let files = fs::read_dir(dep.join(dir)).into_iter().flatten().flatten().map(|e| e.path());
+        for f in files.filter(|f| f.extension().is_some_and(|x| x == "toml")) {
+            let t = fs::read_to_string(&f).map_err(err(&f))?;
+            let read = |key| toml_strings(&t, key).map_err(|e| format!("{}: {e}", f.display()));
+            let arches = read("match-architectures")?;
+            if arches.is_empty() || arches.iter().any(|a| a == std::env::consts::ARCH) {
+                args.extend(read("kargs")?);
+            }
+        }
+    }
+    Ok(args)
+}
+
+/// What of `options`, the old install's default entry's, is neither the install's (the root, how it is mounted,
+/// ostree's deployment) nor of `image`, its image's: added by hand, or by a tool of the system's.
+fn added_args(options: &str, image: &[String]) -> Res<Vec<String>> {
+    if options.contains(['"', '\'']) {
+        return Err("one of its arguments is quoted".into());
+    }
+    let installs = |a: &str| a == "rw" || ["root=", "rootflags=", "ostree="].iter().any(|p| a.starts_with(p));
+    let mut added: Vec<String> = vec![];
+    for a in options.split_whitespace().filter(|a| !installs(a) && !image.iter().any(|i| i == a)) {
+        if !added.iter().any(|x| x == a) {
+            added.push(a.into());
+        }
+    }
+    Ok(added)
 }
 
 /// The deployment in state/deploy that `entries`, the ESP's, start by default ([`default_deployment`]).
@@ -171,7 +239,9 @@ fn composefs_install(root: &Path, entries: &[Entry]) -> Res<Old> {
         })
         .collect();
     let var = PathBuf::from("state/os/default/var");
-    Ok(Old { deploy, var, image: image_ref(&origin), options: String::new(), packages: String::new() })
+    // Its image's own arguments are in the image, which is not mounted here.
+    let added = Err("a composefs install's cannot be told from its image's here".into());
+    Ok(Old { deploy, var, image: image_ref(&origin), options: String::new(), packages: String::new(), added })
 }
 
 /// What changed in old, a deployment's /etc, against base, its /usr/etc:
@@ -498,7 +568,7 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         // The ESP after the root is the installer's to make: asked for before anything shrinks.
         platform_program().map_err(|e| format!("{e}: nothing would make the ESP"))?;
     }
-    let image = match p.backend {
+    let (image, added) = match p.backend {
         Some(_) => {
             let mut old = None;
             with_mounted_as(root, &["-o", "ro"], |m| {
@@ -515,10 +585,16 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
             if !old.packages.is_empty() {
                 log(&format!("NOT carried over, the old install's package changes: {}", old.packages));
             }
-            log("NOT carried over: kernel arguments added by hand (the image's own come anew)");
-            Some(image)
+            let added = old.added.unwrap_or_else(|e| {
+                log(&format!("NOT carried over: kernel arguments added by hand ({e})"));
+                vec![]
+            });
+            if !added.is_empty() {
+                log(&format!("carried over, the kernel arguments added to it: {}", added.join(" ")));
+            }
+            (Some(image), added)
         }
-        None => None,
+        None => (None, vec![]),
     };
     let mut what = vec![];
     if let Some(s) = shrink {
@@ -538,6 +614,9 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
             "installs {i}{from} on {} beside the old install, which stays in /{old} until --finish",
             b.name()
         ));
+        if !added.is_empty() {
+            what.push(format!("gives it the kernel arguments added to the old install ({})", added.join(" ")));
+        }
     }
     ask(yes, &format!("This {}.", what.join(", ")), "CONVERT")?;
 
@@ -580,7 +659,9 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
         live("tune2fs", &["-O", "verity", root])?;
     }
     let source = w.source.as_deref();
-    let b = Beside { image: &image, source, root, esp: &d.esp, fs, from: backend_now, to, entries: &entries };
+    let args: Vec<String> = added.into_iter().flat_map(|a| ["--karg".into(), a]).collect();
+    let b =
+        Beside { image: &image, source, root, esp: &d.esp, fs, from: backend_now, to, entries: &entries, args: &args };
     beside(&b, d.format_esp)?;
     if to == Backend::Composefs && !d.format_esp {
         // bootctl put systemd-boot on an ESP that is the platform's loader's too: the new install's tree, for it.
@@ -603,6 +684,8 @@ struct Beside<'a> {
     to: Backend,
     /// The old install's boot entries, where they are on the ESP.
     entries: &'a [Entry],
+    /// More for bootc install: the kernel arguments that come along.
+    args: &'a [String],
 }
 
 /// The install beside the old one, whose /etc changes and /var come along; each step skipped when done.
@@ -639,7 +722,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             shared_esp: None,
             fs: b.fs,
             backend: b.to,
-            args: &[],
+            args: b.args,
         };
         let d = bootc::deploy(&i);
         for h in &hide {
@@ -972,6 +1055,41 @@ mod tests {
         fs::write(d.join("b.conf.bak"), "options composefs=cd\n").unwrap();
         assert_eq!(composefs_entries(&d), [e(Some("bootc-fedora-0"), "ab")]);
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn arguments_added_by_hand() {
+        let s = |v: &[&str]| Ok(v.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        let t =
+            "# Why.\nkargs = [\n    \"console=tty0\", # ]\n    'idle=halt',\n]\nmatch-architectures = [\"x86_64\"]\n";
+        assert_eq!(toml_strings(t, "kargs"), s(&["console=tty0", "idle=halt"]));
+        assert_eq!(toml_strings(t, "match-architectures"), s(&["x86_64"]));
+        assert_eq!(toml_strings(t, "other"), s(&[]));
+        for bad in ["kargs = [\"a\", \"b", "kargs = [\"a\"", "kargs = \"a\"", "kargs = [\"a\\\"b\"]", "kargs = [1]"] {
+            assert_eq!(toml_strings(bad, "kargs"), Err("kargs is not an array of plain strings".into()), "{bad}");
+        }
+
+        let d = std::env::temp_dir().join(format!("ps5-convert-kargs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        assert!(image_args(&d).is_err());
+        fs::create_dir_all(d.join("usr/lib/bootc/kargs.d")).unwrap();
+        fs::create_dir_all(d.join("usr/lib/bootc/install")).unwrap();
+        assert_eq!(image_args(&d), s(&[]));
+        fs::write(d.join("usr/lib/bootc/kargs.d/10-a.toml"), t.replace("x86_64", std::env::consts::ARCH)).unwrap();
+        fs::write(d.join("usr/lib/bootc/kargs.d/20-b.toml"), "kargs = [\"z\"]\nmatch-architectures = [\"other\"]\n")
+            .unwrap();
+        fs::write(d.join("usr/lib/bootc/install/00-i.toml"), "[install]\nkargs = [\"nosmt\"]\n").unwrap();
+        let image = image_args(&d).unwrap();
+        assert_eq!(image, ["console=tty0", "idle=halt", "nosmt"]);
+        fs::write(d.join("usr/lib/bootc/kargs.d/30-c.toml"), "kargs = [\"a\\tb\"]\n").unwrap();
+        assert!(image_args(&d).unwrap_err().ends_with("30-c.toml: kargs is not an array of plain strings"));
+        fs::remove_dir_all(&d).unwrap();
+
+        let options = "root=UUID=1 rw rootflags=compress=zstd:1 console=tty0 idle=halt nosmt \
+                       ostree=/ostree/boot.1/default/ab/0 mitigations=off quiet quiet";
+        assert_eq!(added_args(options, &image), s(&["mitigations=off", "quiet"]));
+        assert_eq!(added_args("root=UUID=1 rw console=tty0", &image), s(&[]));
+        assert!(added_args("root=UUID=1 a=\"b c\"", &image).is_err());
     }
 
     #[test]
