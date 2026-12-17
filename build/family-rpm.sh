@@ -44,8 +44,12 @@ ensure_first_user_setup() {
         [ -e /etc/systemd/system/display-manager.service ]; then
         echo "first user: Anaconda initial-setup, GUI first"
         # A base may bring its own GUI backend (the KDE spin's -plasma); they conflict with each other.
-        rpm -q --whatprovides 'firstboot(gui-backend)' >/dev/null 2>&1 ||
-            dnf -y install initial-setup-gui-wayland-generic
+        if ! rpm -q --whatprovides 'firstboot(gui-backend)' >/dev/null 2>&1; then
+            # The enterprise-cosmic copr runs it in cosmic-comp.
+            if ! rpm -q cosmic-comp >/dev/null 2>&1 || ! dnf -y install initial-setup-gui-wayland-cosmic; then
+                dnf -y install initial-setup-gui-wayland-generic
+            fi
+        fi
         systemctl set-default graphical.target
         install_initial_setup_text_fallback
     else
