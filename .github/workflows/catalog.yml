@@ -52,7 +52,7 @@ jobs:
             local out="$1" err
             shift
             if err="$(skopeo "$@" 2>&1 > "$out" < /dev/null)"; then return 0; fi
-            if grep -qE "manifest unknown|name unknown|registry 403|denied" <<< "$err"; then return 1; fi
+            if grep -qE "manifest unknown|name unknown|registry 403|status: 403|denied" <<< "$err"; then return 1; fi
             echo "::error::skopeo $*: $err"
             exit 1
           }
