@@ -255,6 +255,7 @@ jobs:
           BASE: ${{ matrix.base }}
           ALIASES: ${{ matrix.aliases }}
           KERNEL: ${{ matrix.kernel }}
+          MIRROR: ${{ matrix.mirror }}
           BUILD_BASE: ${{ matrix.build_base }}
           KERNEL_TAG: ${{ inputs.kernel_tag }}
           PSBOOT_PS5_REF: ${{ inputs.psboot_ps5 }}
@@ -334,12 +335,15 @@ jobs:
             fi
             echo "::warning::$image@$published has no signature: building it again"
           fi
-          # A base mirrored by hand on ghcr.io is built from the mirror: altlinux.space gives runners ~9 MB/s.
-          mirror="$image-base:${BASE##*:}"
-          if sudo skopeo inspect --raw "docker://$mirror" >/dev/null 2>&1; then
-            [ "$GITHUB_EVENT_NAME" = pull_request ] ||
-              sudo skopeo copy --retry-times 3 "docker://$base" "docker://$mirror"
-            base="$mirror"
+          # An entry with "mirror" has a base slow to pull (altlinux.space gives runners a few MB/s): main copies the
+          # manifest it builds on to ghcr.io/<owner>/<name>:<tag>, so a new upstream one reaches the mirror before it
+          # is built, and the build pulls it from there by digest. A pull request takes the mirror when it has it.
+          if [ "$MIRROR" = true ] && [ -n "$base_digest" ]; then
+            [ "$GITHUB_EVENT_NAME" = pull_request ] || sudo skopeo copy --all --preserve-digests --retry-times 3 \
+              "docker://$base" "docker://ghcr.io/$owner/$NAME:${BASE##*:}"
+            if sudo skopeo inspect --raw "docker://ghcr.io/$owner/$NAME@$base_digest" >/dev/null 2>&1; then
+              base="ghcr.io/$owner/$NAME@$base_digest"
+            fi
           fi
           # A base made here (bases.yml), a stage of bases/*/Containerfile, is built from it on a pull request that
           # changes it and until it is on ghcr.io.
