@@ -4,12 +4,25 @@ set -u
 
 IS=/usr/libexec/initial-setup
 
-"$IS/run-initial-setup" && exit 0
+# A system service has no logind session, so weston gets no seat without this (initial-setup 0.3.106 sets it too).
+export LIBSEAT_BACKEND=noop
+
+# A user who can log in: uid >= 1000, or root with a password.
+can_log_in() {
+    awk -F: '$3 >= 1000 && $3 < 60000 { u = 1 } END { exit !u }' /etc/passwd ||
+        awk -F: '$1 == "root" && $2 != "" && $2 !~ /^[!*]/ { u = 1 } END { exit !u }' /etc/shadow
+}
+
+# EPEL's run-gui-backend (0.3.101) reports success when weston fails to start.
+"$IS/run-initial-setup" && can_log_in && exit 0
 
 [ -f "$IS/initial-setup-graphical" ] &&
     [ "$(readlink -e /etc/systemd/system/default.target)" = \
         /usr/lib/systemd/system/graphical.target ] || exit 1
 
 echo "Initial Setup GUI failed, starting TUI" | systemd-cat -t initial-setup -p 4
-"$IS/initial-setup-text" --no-stdout-log || exit 1
+if ! "$IS/initial-setup-text" --no-stdout-log; then
+    systemctl enable initial-setup.service
+    exit 1
+fi
 systemctl disable initial-setup.service
