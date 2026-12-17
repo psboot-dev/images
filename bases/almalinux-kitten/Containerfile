@@ -1,0 +1,39 @@
+# For now: AlmaLinux's desktops on Kitten, made from AlmaLinux/atomic-desktop#240 as its own CI would make them.
+# Once that is merged and quay.io has atomic-desktop-*:10-kitten, the images.json entries take those and this goes.
+ARG REV=45851cd1050ccccc34c9ea16bd233b3a4c061da4
+
+FROM quay.io/almalinuxorg/almalinux-bootc:10-kitten AS _src
+ARG REV
+RUN mkdir /src && curl -fsSL "https://github.com/eseiker/atomic-desktop/archive/$REV.tar.gz" | tar -xz -C /src --strip-components=1
+
+FROM scratch AS _ctx
+COPY --from=_src /src/files/system /system_files/
+COPY --from=_src /src/files/scripts /build_files/
+COPY --from=_src /src/*.pub /keys/
+
+FROM quay.io/almalinuxorg/almalinux-bootc:10-kitten AS almalinux-gnome
+ARG TARGETARCH
+ARG IMAGE_REGISTRY=quay.io/almalinuxorg
+ARG IMAGE_NAME=atomic-desktop-gnome
+ARG VARIANT=gnome
+RUN --mount=type=tmpfs,dst=/opt --mount=type=tmpfs,dst=/tmp --mount=type=bind,from=_ctx,source=/,target=/ctx \
+    /ctx/build_files/build.sh
+RUN bootc container lint
+
+FROM quay.io/almalinuxorg/almalinux-bootc:10-kitten AS almalinux-kde
+ARG TARGETARCH
+ARG IMAGE_REGISTRY=quay.io/almalinuxorg
+ARG IMAGE_NAME=atomic-desktop-kde
+ARG VARIANT=kde
+RUN --mount=type=tmpfs,dst=/opt --mount=type=tmpfs,dst=/tmp --mount=type=bind,from=_ctx,source=/,target=/ctx \
+    /ctx/build_files/build.sh
+RUN bootc container lint
+
+FROM quay.io/almalinuxorg/almalinux-bootc:10-kitten AS almalinux-cosmic
+ARG TARGETARCH
+ARG IMAGE_REGISTRY=quay.io/almalinuxorg
+ARG IMAGE_NAME=atomic-desktop-cosmic
+ARG VARIANT=cosmic
+RUN --mount=type=tmpfs,dst=/opt --mount=type=tmpfs,dst=/tmp --mount=type=bind,from=_ctx,source=/,target=/ctx \
+    /ctx/build_files/build.sh
+RUN bootc container lint
