@@ -168,7 +168,11 @@ EOF
 
 rpm_packages() {
     local p
-    [ "${ID:-}" = fedora ] || { el_asahi_repo; el_asahi_mesa; }
+    # The Atomic Desktops SIG's remix is ID=fedora-remix.
+    case ${ID:-} in
+        fedora | fedora-remix) ;;
+        *) el_asahi_repo; el_asahi_mesa ;;
+    esac
     # The distribution's own list of what a Mac needs (firmware updates, ALSA UCM, audio; Fedora's also Touch Bar and
     # Mesa's driconf); it conflicts with every kernel but kernel-16k. The SIG's needs update-m1n1, which AlmaLinux's
     # EPEL can't install.
