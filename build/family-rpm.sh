@@ -43,7 +43,9 @@ ensure_first_user_setup() {
     if [ "$(systemctl get-default)" = graphical.target ] &&
         [ -e /etc/systemd/system/display-manager.service ]; then
         echo "first user: Anaconda initial-setup, GUI first"
-        dnf -y install initial-setup-gui-wayland-generic
+        # A base may bring its own GUI backend (the KDE spin's -plasma); they conflict with each other.
+        rpm -q --whatprovides 'firstboot(gui-backend)' >/dev/null 2>&1 ||
+            dnf -y install initial-setup-gui-wayland-generic
         systemctl set-default graphical.target
         install_initial_setup_text_fallback
     else

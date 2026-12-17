@@ -218,6 +218,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
+      pull-requests: read
 
   # After bases, whatever came of it: a stage it could not build keeps its last image.
   image:

@@ -6,8 +6,8 @@ name: bases
 
 on:
   workflow_call:
+  # Every pull request, so bases-ok can be a required check; changes skips the rest.
   pull_request:
-    paths: [bases/**, .github/workflows/bases.yml]
   workflow_dispatch:
 
 concurrency:
@@ -18,9 +18,20 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      pull-requests: read
+    with:
+      paths: bases/*|.github/workflows/changes.yml|.github/workflows/bases.yml
+
   build:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: ${{ matrix.dir }}:${{ matrix.tag }} ${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    # A build takes 10 to 20 minutes; a hung download should not hold the runner for six hours.
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -28,6 +39,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { dir: centos-hyperscale, tag: stream10, arch: amd64 }
+          - { dir: centos-hyperscale, tag: stream10, arch: arm64 }
           - { dir: centos, tag: stream10, arch: amd64 }
           - { dir: centos, tag: stream10, arch: arm64 }
     env:
@@ -79,6 +92,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { dir: centos-hyperscale, tag: stream10 }
           - { dir: centos, tag: stream10 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -105,3 +119,14 @@ jobs:
             done
             cosign sign --yes --new-bundle-format=false --use-signing-config=false "$image@$(cat "$RUNNER_TEMP/digest")"
           done
+
+  bases-ok:
+    if: always()
+    needs: [changes, build, manifest]
+    runs-on: ubuntu-26.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<<"$RESULTS"
