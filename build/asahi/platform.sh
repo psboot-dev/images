@@ -166,6 +166,26 @@ export GZIP=-n
 EOF
 }
 
+# psboot's own package from its COPR, at the release in psboot.copr (the bump workflow moves it): psbootctl, and its
+# units for boot counting and health checks. Not psboot-images: its psboot.efi is not the Mac's (psboot-asahi's, on the
+# Asahi kernel), and psboot-update.service would put it on the ESP. The repository stays, for psboot alone.
+rpm_psboot() {
+    local copr version chroot
+    read -r copr version < /ctx/asahi/psboot.copr
+    chroot="fedora-$(rpm -E '%{?fedora}')"
+    [ "$chroot" != fedora- ] || chroot="epel-$(rpm -E '%{?rhel}')"
+    cat > /etc/yum.repos.d/psboot-copr.repo <<EOF
+[copr:copr.fedorainfracloud.org:${copr%/*}:${copr#*/}]
+name=psboot copr
+baseurl=https://download.copr.fedorainfracloud.org/results/$copr/$chroot-\$basearch/
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/$copr/pubkey.gpg
+includepkgs=psboot
+EOF
+    dnf -y --setopt=install_weak_deps=False install "psboot-$version"
+    systemctl enable psboot-bless.service psboot-health.service
+}
+
 rpm_packages() {
     local p
     # The Atomic Desktops SIG's remix is ID=fedora-remix.
@@ -195,6 +215,7 @@ rpm_packages() {
         echo "::warning::update-m1n1 does not install on ${ID:-} ${VERSION_ID:-}"
     fi
     rm -f /etc/yum.repos.d/hyperscale-asahi.repo
+    rpm_psboot
 }
 
 # Mesa has the Asahi GPU driver from backports on (trixie's has none): pinned there for a desktop layered on later,
