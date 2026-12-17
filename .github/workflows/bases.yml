@@ -30,6 +30,8 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     name: ${{ matrix.dir }}:${{ matrix.tag }} ${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    # A build takes 10 to 20 minutes; a hung download should not hold the runner for six hours.
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
