@@ -19,7 +19,9 @@ on any bootc system. Booting and installing are documented in each platform's ow
 base has none): `ps5-bazzite:stable`, `asahi-almalinux-base:10-kitten`. Each push also gets a dated tag,
 `<tag>-<YYYYMMDD>` (`<YYYYMMDD>` for `latest`). An entry's `aliases`, an extended regular expression of whole
 tag names, adds the base repository's tags that match it and are then the very manifest built on (no dated
-ones): `ps5-almalinux-base:10` is also `:10.3` until upstream's `10` moves on. The `per_release` entries
+ones): `ps5-almalinux-base:10` is also `:10.3` until upstream's `10` moves on. An entry with `"mirror": true`
+has its base copied to `ghcr.io/<owner>/<name>:<tag>` before each build on main and pulled from there
+(`alt-onyx`: altlinux.space is slow to pull from). The `per_release` entries
 (BlueBuild's Fedora base images) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`.
 Bases nobody publishes are made here: each stage of a [`bases/`](bases) Containerfile becomes
 `ghcr.io/<owner>/<name>-bootc:<tag>` for amd64 and arm64, bootable on its own too.

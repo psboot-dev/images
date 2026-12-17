@@ -27,7 +27,7 @@
       { "name": "almalinux-cosmic",   "base": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest", "aliases": "[0-9]+(\\.[0-9]+)?" },
       { "name": "arch",               "base": "ghcr.io/bootcrew/arch-bootc:latest" },
       { "name": "debian",             "base": "ghcr.io/daemoncores/debian-bootc:latest" },
-      { "name": "alt-onyx",           "base": "altlinux.space/alt-atomic/onyx/stable:latest" }
+      { "name": "alt-onyx",           "base": "altlinux.space/alt-atomic/onyx/stable:latest", "mirror": true }
     ],
     "per_release": [
       { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },

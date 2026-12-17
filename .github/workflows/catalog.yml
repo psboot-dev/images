@@ -120,7 +120,7 @@ jobs:
                 + (if $runtime != "" then {runtime: $runtime} else {} end)
                 + (if $k == "ps5" then {boot_files: $boot_files} else {} end)
                 + (if .images then {images: [.images[] | up as $t | "\(.name):\($t)" as $nt
-                    | del(.aliases) + {image: "\($pre)\($nt)", tag: $t} + digest("\($pre)\($nt)")
+                    | del(.aliases, .mirror) + {image: "\($pre)\($nt)", tag: $t} + digest("\($pre)\($nt)")
                     + ($aliases[$k][$nt] | if . then {aliases: .} else {} end)]} else {} end)
                 + (if .per_release then {per_release: [.per_release[] | .name as $n | "\($pre)\($n)" as $r
                     | . + {image: "\($r):latest"}
