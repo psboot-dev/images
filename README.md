@@ -163,7 +163,9 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
   artifact's manifest digest on the second line, and starts
   tests and boot on its branch; the `psboot-asahi-bump` pull request moves
   [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev) to psboot-asahi's newest `psboot-asahi` (and digest) when its
-  m1n1 or U-Boot changed, and starts tests on its branch.
+  m1n1 or U-Boot changed, and starts tests on its branch; the `psboot-bump` pull request moves
+  [`build/psboot.copr`](build/psboot.copr) to the newest psboot release that its COPR built on every
+  chroot, and starts tests on its branch.
 - [`ublue`](.github/workflows/ublue.yml): on pull requests touching [`ublue/`](ublue), by hand. Builds
   ublue-os/main at `ublue/main.rev` for arm64 with `ublue/*.patch`; pushes nothing.
 - [`changes`](.github/workflows/changes.yml): called by the others; on a pull request, skips their jobs
@@ -202,11 +204,15 @@ The layer ([`build/ps5/`](build/ps5)) adds:
   [`build/ps5/psboot-ps5.rev`](build/ps5/psboot-ps5.rev) pins (the one place this repository pins psboot-ps5),
   checked against the manifest digest on its second line,
   unpacked at `/` and owned by no package ([`build/ps5/fetch.sh`](build/ps5/fetch.sh)): its boot files in
-  `/usr/lib/psboot/`, `psboot-ps5`, `ps5-install` and `psbootctl`; psboot's
-  `psboot-update.service`, which puts a newer psboot on the boot partition at every boot, and
+  `/usr/lib/psboot/`, `psboot-ps5` and `ps5-install`, warm reboots by kexec into stage-1 (`ps5-warm-reboot.service`),
+  Bluetooth pairings from stage-1 and a udev rule for the M.2 SSD's GPT;
+- psboot's own part: on rpm bases the `psboot` package from psboot's
+  [COPR](https://copr.fedorainfracloud.org/coprs/eseiker/psboot/) at the release in
+  [`build/psboot.copr`](build/psboot.copr) (`/etc/yum.repos.d/psboot-copr.repo`, kept enabled for `psboot` only;
+  not `psboot-images`, whose generic `psboot.efi` is not the PS5's), elsewhere `psboot.tar` of the same artifact:
+  `psbootctl`, and `psboot-update.service`, which puts a newer psboot on the boot partition at every boot, and
   `psboot-health.service` (the checks in `/usr/lib/psboot/health.d` and `/etc/psboot/health.d`) and
-  `psboot-bless.service`, which count a boot as good at `boot-complete.target`; warm reboots by kexec into
-  stage-1 (`ps5-warm-reboot.service`), Bluetooth pairings from stage-1 and a udev rule for the M.2 SSD's GPT;
+  `psboot-bless.service`, which count a boot as good at `boot-complete.target`;
 - ps5-linux-image's Wi-Fi and Bluetooth helpers (in `ps5-platform`);
 - a udev rule for the Bluetooth chips;
 - no suspend or hibernation ([`50-ps5.conf`](build/ps5/rootfs/usr/lib/systemd/sleep.conf.d/50-ps5.conf)):
@@ -250,7 +256,12 @@ copr too, where it installs (not on AlmaLinux 10.3). `update-m1n1` is set
 to make the ESP's `m1n1/boot.bin` of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
 [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)) and the image's device trees. Nothing
 runs it on an upgrade: after one that changed the kernel or that commit, run `sudo update-m1n1` and
-reboot.
+reboot. The rpm images install `psboot` (`psbootctl` and its units, enabled) from psboot's
+[COPR](https://copr.fedorainfracloud.org/coprs/eseiker/psboot/), at the release in
+[`build/psboot.copr`](build/psboot.copr) (`/etc/yum.repos.d/psboot-copr.repo`, kept enabled for
+`psboot` only), and psboot-asahi's `psboot.efi` and plugins, the Mac's psboot on the Asahi kernel, in
+`/usr/lib/psboot/`: `psboot-update.service` puts them on the ESP when they are newer than the psboot there. Not
+`psboot-images`, whose `psboot.efi` is not the Mac's.
 
 psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
 list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but with no ESP of its own: on bootc's ostree
@@ -304,10 +315,10 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 |---|---|
 | `ps5-kernel*` images, `kernel-ps5*` RPMs | GPL-2.0-only |
 | `ps5-platform` RPM (ps5-linux-image's helpers) | none stated upstream |
-| psboot-ps5's `rootfs.tar` (psboot, `psboot-ps5`, `ps5-install`, `psbootctl`, their units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
-| `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s |
+| psboot-ps5's `rootfs.tar` (psboot, `psboot-ps5`, `ps5-install`, their units) and `psboot.tar` (`psbootctl`, its units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
+| `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s, and the `psboot` package's (rpm bases) or `psboot.tar`'s |
 | `asahi-kernel` image, `kernel-asahi*` RPMs | GPL-2.0-only (`asahi-platform`, the kernel pin: Apache-2.0) |
-| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT) and U-Boot (GPL-2.0) |
+| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT), U-Boot (GPL-2.0) and psboot (rpm bases: as `rootfs.tar`), with the `psboot` package (Apache-2.0, MIT (musl), MPL-2.0 (Rust crates)) |
 
 The kernel source is named by the kernel image's labels: this repository at `org.opencontainers.image.revision`,
 psboot-ps5 at `dev.psboot.images.psboot-ps5` (its `kernel/`), and the upstream commits

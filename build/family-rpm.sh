@@ -81,3 +81,24 @@ kernel_files() { rpm -ql "kernel-$PLATFORM-core"; }
 clean_package_manager() {
     rm -rf /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf /var/log/dnf*.log /var/log/hawkey.log
 }
+
+# psboot's own part, psbootctl and its units (enabled), as psboot's package from its COPR at the release in
+# psboot.copr (the bump workflow moves it); the platform puts its psboot in /usr/lib/psboot. Not psboot-images, whose
+# psboot.efi is the generic one: psboot-update.service would put it on the ESP over the platform's. The repository
+# stays, for psboot alone.
+psboot_package() {
+    local copr version chroot
+    read -r copr version < /ctx/psboot.copr
+    chroot="fedora-$(rpm -E '%{?fedora}')"
+    [ "$chroot" != fedora- ] || chroot="epel-$(rpm -E '%{?rhel}')"
+    cat > /etc/yum.repos.d/psboot-copr.repo <<EOF
+[copr:copr.fedorainfracloud.org:${copr%/*}:${copr#*/}]
+name=psboot copr
+baseurl=https://download.copr.fedorainfracloud.org/results/$copr/$chroot-\$basearch/
+gpgcheck=1
+gpgkey=https://download.copr.fedorainfracloud.org/results/$copr/pubkey.gpg
+includepkgs=psboot
+EOF
+    dnf -y --setopt=install_weak_deps=False install "psboot-$version"
+    systemctl enable psboot-bless.service psboot-health.service psboot-update.service
+}

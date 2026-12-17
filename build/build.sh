@@ -77,7 +77,7 @@ quirks() {
 install_podman() { :; }
 
 # The family interface: install_kernel, kernel_files, install_systemd_boot, ensure_first_user_setup,
-# clean_package_manager.
+# clean_package_manager; psboot_package (psbootctl and its units) where the family has psboot's package.
 # shellcheck source=build/family-rpm.sh
 . "/ctx/family-$FAMILY.sh"
 # The platform interface: PLATFORM_FAMILIES and platform_setup, which sets DRACUT_ARGS and INITRAMFS_FILES.

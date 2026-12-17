@@ -130,11 +130,12 @@ fedora-asahi | hyperscale)
     ;;
 esac
 
-# psboot_asahi_boot <dir>: psboot-asahi's update-m1n1/ files at psboot-asahi.rev's commit there
+# psboot_asahi_files <dir> <name>...: those files of psboot-asahi's artifact at psboot-asahi.rev's commit
 # (ghcr.io/<owner>/psboot-asahi, by the manifest digest on the file's second line, each file checked against its
-# digest), and update-m1n1 set to take them.
-psboot_asahi_boot() {
-    local url rev pin owner repo token manifest f digest conf
+# digest) in <dir>. A name with * takes the files it matches, if any.
+psboot_asahi_files() {
+    local dir=$1 url rev pin owner repo token manifest n f digest found titles
+    shift
     { read -r url rev; read -r pin || true; } < /ctx/asahi/psboot-asahi.rev
     [[ "${pin:-}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
         { echo "psboot-asahi.rev: no sha256:<digest> on its second line" >&2; exit 1; }
@@ -142,19 +143,33 @@ psboot_asahi_boot() {
     owner="${owner%%/*}"
     repo="${owner,,}/psboot-asahi"
     token="$(curl -fsSL "https://ghcr.io/token?scope=repository:$repo:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
-    mkdir -p "$1"
+    mkdir -p "$dir"
     curl -fsSL -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
-        -o "$1/manifest.json" "https://ghcr.io/v2/$repo/manifests/$pin"
-    echo "${pin#sha256:}  $1/manifest.json" | sha256sum -c --quiet
-    manifest="$(cat "$1/manifest.json")"
-    rm "$1/manifest.json"
-    for f in m1n1.bin u-boot-nodtb.bin; do
-        # Each layer's digest comes before its title.
-        digest="$(sed 's/"digest":/\n/g' <<<"$manifest" | grep -F "\"org.opencontainers.image.title\":\"$f\"" |
-            grep -o '^"sha256:[0-9a-f]\{64\}"' | tr -d '"')" || { echo "no $f in $repo:${rev::12}" >&2; exit 1; }
-        curl -fsSL -H "Authorization: Bearer $token" -o "$1/$f" "https://ghcr.io/v2/$repo/blobs/$digest"
-        echo "${digest#sha256:}  $1/$f" | sha256sum -c --quiet
+        -o /tmp/psboot-asahi.json "https://ghcr.io/v2/$repo/manifests/$pin"
+    echo "${pin#sha256:}  /tmp/psboot-asahi.json" | sha256sum -c --quiet
+    manifest="$(cat /tmp/psboot-asahi.json)"
+    rm /tmp/psboot-asahi.json
+    mapfile -t titles < <(grep -o '"org.opencontainers.image.title":"[^"/]*"' <<<"$manifest" | cut -d'"' -f4)
+    for n in "$@"; do
+        found=
+        for f in "${titles[@]}"; do
+            # shellcheck disable=SC2053 # n is a pattern
+            [[ $f == $n && $f != .* ]] || continue
+            found=1
+            # Each layer's digest comes before its title.
+            digest="$(sed 's/"digest":/\n/g' <<<"$manifest" | grep -F "\"org.opencontainers.image.title\":\"$f\"" |
+                grep -o '^"sha256:[0-9a-f]\{64\}"' | tr -d '"')"
+            curl -fsSL -H "Authorization: Bearer $token" -o "$dir/$f" "https://ghcr.io/v2/$repo/blobs/$digest"
+            echo "${digest#sha256:}  $dir/$f" | sha256sum -c --quiet
+        done
+        [ -n "$found" ] || [[ $n == *'*'* ]] || { echo "no $n in $repo:${rev::12}" >&2; exit 1; }
     done
+}
+
+# psboot_asahi_boot <dir>: psboot-asahi's m1n1 and U-Boot there, and update-m1n1 set to take them.
+psboot_asahi_boot() {
+    local conf
+    psboot_asahi_files "$1" m1n1.bin u-boot-nodtb.bin
     # The distribution's update-m1n1 names its settings file (Fedora: /etc/sysconfig).
     conf="$(grep -o '/etc/[a-z]*/update-m1n1' "$(command -v update-m1n1)" | sort -u)"
     # update-m1n1 before asahi-scripts 20261205 stores U-Boot's mtime, and gzip fails on /usr's mtime of 0.
@@ -195,6 +210,8 @@ rpm_packages() {
         echo "::warning::update-m1n1 does not install on ${ID:-} ${VERSION_ID:-}"
     fi
     rm -f /etc/yum.repos.d/hyperscale-asahi.repo
+    psboot_package
+    psboot_asahi_files /usr/lib/psboot psboot.efi "*.psb"
 }
 
 # Mesa has the Asahi GPU driver from backports on (trixie's has none): pinned there for a desktop layered on later,
