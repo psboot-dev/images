@@ -41,7 +41,8 @@ case $1 in
     kde)
         rpm -q epel-release >/dev/null || dnf -y install dnf-plugins-core epel-release
         dnf config-manager --set-enabled crb
-        dnf -y install --exclude=gnome-disk-utility,system-config-printer \
+        # okular and neochat are still EPEL 10.3 builds on Qt 6.10's private API (CS10 has Qt 6.11).
+        dnf -y install --exclude=gnome-disk-utility,system-config-printer,okular,neochat \
             @kde-desktop @kde-apps @kde-media @kde-spin-initial-setup fuse3
         for dm in plasmalogin sddm; do
             if [ -e "/usr/lib/systemd/system/$dm.service" ]; then systemctl enable "$dm"; break; fi
