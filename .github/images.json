@@ -33,10 +33,10 @@
       { "name": "alt-onyx",           "base": "altlinux.space/alt-atomic/onyx/stable:latest", "mirror": true }
     ],
     "per_release": [
-      { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base" },
-      { "name": "fedora-silverblue", "base": "ghcr.io/blue-build/base-images/fedora-silverblue" },
-      { "name": "fedora-kinoite",    "base": "ghcr.io/blue-build/base-images/fedora-kinoite" },
-      { "name": "fedora-cosmic",     "base": "ghcr.io/blue-build/base-images/fedora-cosmic" }
+      { "name": "fedora-base",       "base": "quay.io/fedora/fedora-bootc" },
+      { "name": "fedora-silverblue", "base": "quay.io/fedora-remix-atomic-desktops-preview/gnome" },
+      { "name": "fedora-kinoite",    "base": "quay.io/fedora-remix-atomic-desktops-preview/kde" },
+      { "name": "fedora-cosmic",     "base": "quay.io/fedora-remix-atomic-desktops-preview/cosmic" }
     ]
   },
   "asahi": {
@@ -60,10 +60,10 @@
       { "name": "debian",                  "base": "ghcr.io/daemoncores/debian-bootc:latest" }
     ],
     "per_release": [
-      { "name": "fedora-base",       "base": "ghcr.io/blue-build/base-images/fedora-base",       "kernel": "fedora-asahi" },
-      { "name": "fedora-silverblue", "base": "ghcr.io/blue-build/base-images/fedora-silverblue", "kernel": "fedora-asahi" },
-      { "name": "fedora-kinoite",    "base": "ghcr.io/blue-build/base-images/fedora-kinoite",    "kernel": "fedora-asahi" },
-      { "name": "fedora-cosmic",     "base": "ghcr.io/blue-build/base-images/fedora-cosmic",     "kernel": "fedora-asahi" }
+      { "name": "fedora-base",       "base": "quay.io/fedora/fedora-bootc",                         "kernel": "fedora-asahi" },
+      { "name": "fedora-silverblue", "base": "quay.io/fedora-remix-atomic-desktops-preview/gnome",  "kernel": "fedora-asahi" },
+      { "name": "fedora-kinoite",    "base": "quay.io/fedora-remix-atomic-desktops-preview/kde",    "kernel": "fedora-asahi" },
+      { "name": "fedora-cosmic",     "base": "quay.io/fedora-remix-atomic-desktops-preview/cosmic", "kernel": "fedora-asahi" }
     ]
   }
 }

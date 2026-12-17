@@ -21,8 +21,10 @@ base has none): `ps5-bazzite:stable`, `asahi-almalinux-base:10-kitten`. Each pus
 tag names, adds the base repository's tags that match it and are then the very manifest built on (no dated
 ones): `ps5-almalinux-base:10` is also `:10.3` until upstream's `10` moves on. An entry with `"mirror": true`
 has its base copied to `ghcr.io/<owner>/<name>:<tag>` before each build on main and pulled from there
-(`alt-onyx`: altlinux.space is slow to pull from). The `per_release` entries
-(BlueBuild's Fedora base images) are built for the two newest Fedora releases as `:<release>`, the newest also as `:latest`.
+(`alt-onyx`: altlinux.space is slow to pull from). The `per_release` entries (Fedora's `fedora-bootc`, and the
+Atomic Desktops SIG's [Fedora Remix](https://forge.fedoraproject.org/atomic-desktops/remix-preview) GNOME, KDE and
+COSMIC for `fedora-silverblue`, `fedora-kinoite` and `fedora-cosmic`) are built for the two newest Fedora releases as
+`:<release>`, the newest also as `:latest`.
 Bases nobody publishes are made here: each stage of a [`bases/`](bases) Containerfile becomes
 `ghcr.io/<owner>/<name>-bootc:<tag>` for amd64 and arm64, bootable on its own too.
 `centos-hyperscale-bootc:stream10` is CentOS Stream 10 with the CentOS Hyperscale SIG's repositories,
@@ -284,8 +286,8 @@ This repository only packages other people's work:
 - [Asahi Linux](https://asahilinux.org/) and [Fedora Asahi Remix](https://fedora-asahi-remix.org/): the
   Apple Silicon kernel, its config and the Mac userspace; Debian's
   [Bananas team](https://salsa.debian.org/bananas-team): that userspace on Debian.
-- [Universal Blue](https://universal-blue.org/), [Fedora](https://fedoraproject.org/), CentOS,
-  [AlmaLinux](https://almalinux.org/), [BlueBuild](https://github.com/blue-build),
+- [Universal Blue](https://universal-blue.org/), [Fedora](https://fedoraproject.org/) and its
+  [Atomic Desktops SIG](https://forge.fedoraproject.org/atomic-desktops), CentOS, [AlmaLinux](https://almalinux.org/),
   [bootcrew](https://github.com/bootcrew/mono), [DaemonCores](https://github.com/DaemonCores),
   [ALT Atomic](https://alt-atomic.org/), [bootc](https://github.com/bootc-dev/bootc),
   [Open Gaming Collective](https://github.com/OpenGamingCollective),
