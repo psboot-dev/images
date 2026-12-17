@@ -6,8 +6,8 @@ name: bases
 
 on:
   workflow_call:
+  # Every pull request, so bases-ok can be a required check; changes skips the rest.
   pull_request:
-    paths: [bases/**, .github/workflows/bases.yml]
   workflow_dispatch:
 
 concurrency:
@@ -18,7 +18,16 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      pull-requests: read
+    with:
+      paths: bases/*|.github/workflows/changes.yml|.github/workflows/bases.yml
+
   build:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: ${{ matrix.dir }}:${{ matrix.tag }} ${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     permissions:
@@ -108,3 +117,14 @@ jobs:
             done
             cosign sign --yes --new-bundle-format=false --use-signing-config=false "$image@$(cat "$RUNNER_TEMP/digest")"
           done
+
+  bases-ok:
+    if: always()
+    needs: [changes, build, manifest]
+    runs-on: ubuntu-26.04
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<<"$RESULTS"
