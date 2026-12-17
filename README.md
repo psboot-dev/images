@@ -24,8 +24,8 @@ ones): `ps5-almalinux-base:10` is also `:10.3` until upstream's `10` moves on. T
 Bases nobody publishes are made here: each stage of a [`bases/`](bases) Containerfile becomes
 `ghcr.io/<owner>/<name>-bootc:<tag>` for amd64 and arm64, bootable on its own too.
 `centos-hyperscale-bootc:stream10` is CentOS Stream 10 with the CentOS Hyperscale SIG's repositories,
-spin release and kernel; `centos-hyperscale-gnome-bootc` adds the spin's GNOME, and `centos-gnome-bootc` the same
-GNOME on plain CentOS Stream 10 (their KDE waits for EPEL's Plasma on Qt 6.11).
+spin release and kernel; `centos-hyperscale-gnome-bootc` and `centos-hyperscale-kde-bootc` add the spin's GNOME or KDE
+(KDE from EPEL), and `centos-gnome-bootc` and `centos-kde-bootc` the same desktops on plain CentOS Stream 10.
 An installed system moves to another image or release with
 `sudo bootc switch ghcr.io/<owner>/<platform>-<name>:<tag>`.
 

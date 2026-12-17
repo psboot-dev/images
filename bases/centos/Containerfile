@@ -25,14 +25,12 @@ RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
     --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh gnome
 RUN bootc container lint
 
-# KDE is off for now (bases.yml builds no _ stage): EPEL 10.4's Plasma 6.7.5 still wants Qt 6.10 after Qt 6.11
-# came in.
-FROM _hyperscale-desktop AS _centos-hyperscale-kde
+FROM _hyperscale-desktop AS centos-hyperscale-kde
 RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
     --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh kde
 RUN bootc container lint
 
-FROM _desktop AS _centos-kde
+FROM _desktop AS centos-kde
 RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
     --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh kde
 RUN bootc container lint
