@@ -4,7 +4,7 @@ name: bump
 # on ghcr.io: a new one becomes the psboot-ps5-bump pull request, which tests and boot then check.
 # build/asahi/psboot-asahi.rev follows psboot-asahi's main the same way, when its artifact's files changed: the
 # psboot-asahi-bump pull request.
-# build/asahi/psboot.copr follows the newest psboot release its COPR has built on every chroot: the psboot-bump pull
+# build/psboot.copr follows the newest psboot release its COPR has built on every chroot: the psboot-bump pull
 # request.
 
 on:
@@ -158,7 +158,7 @@ jobs:
         id: rev
         run: |
           set -o pipefail
-          read -r copr old < build/asahi/psboot.copr
+          read -r copr old < build/psboot.copr
           # Builds that succeeded on every chroot; a release's version has no ^ (a snapshot's has).
           new="$(curl -fsSL --retry 3 "https://copr.fedorainfracloud.org/api_3/build/list/?ownername=${copr%/*}&projectname=${copr#*/}&packagename=psboot&status=succeeded&limit=100" |
             jq -r '.items[].source_package.version | select(test("^[0-9.]+-[0-9]+$")) | sub("-[0-9]+$"; "")' | sort -uV | tail -n 1)"
@@ -167,7 +167,7 @@ jobs:
             echo "no psboot release after $old in $copr"; exit 0
           fi
           echo "psboot $old -> $new"
-          echo "$copr $new" > build/asahi/psboot.copr
+          echo "$copr $new" > build/psboot.copr
           echo "new=$new" >> "$GITHUB_OUTPUT"
       - name: The psboot-bump pull request
         if: github.event_name != 'pull_request' && steps.rev.outputs.new != ''
@@ -175,16 +175,16 @@ jobs:
           OLD: ${{ steps.rev.outputs.old }}
           NEW: ${{ steps.rev.outputs.new }}
         run: |
-          if git fetch -q origin psboot-bump 2>/dev/null && git diff --quiet FETCH_HEAD -- build/asahi/psboot.copr; then
+          if git fetch -q origin psboot-bump 2>/dev/null && git diff --quiet FETCH_HEAD -- build/psboot.copr; then
             echo "psboot-bump already has this"; exit 0
           fi
           title="psboot $NEW"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -qm "$title" -- build/asahi/psboot.copr
+          git commit -qm "$title" -- build/psboot.copr
           git push -f origin HEAD:refs/heads/psboot-bump
-          body="build/asahi/psboot.copr to psboot $NEW, built in its COPR: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot/compare/v$OLD...v$NEW
-          the asahi rpm images install it at their next build on main."
+          body="build/psboot.copr to psboot $NEW, built in its COPR: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot/compare/v$OLD...v$NEW
+          the rpm images install it at their next build on main."
           n="$(gh api "repos/$GITHUB_REPOSITORY/pulls?head=$GITHUB_REPOSITORY_OWNER:psboot-bump&state=open" --jq '.[0].number // empty')"
           if [ -z "$n" ]; then
             gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head=psboot-bump -f base=main -f body="$body" --jq .html_url
