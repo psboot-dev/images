@@ -4,6 +4,10 @@
 # caches, dnf's state and the machine's random seed.
 set -euxo pipefail
 
+# A mirror that gives under 50 kB/s for 15 s is left for the next one: dnf's own limit (1 kB/s for 30 s) let one
+# EPEL mirror hold a KDE install for over ten minutes on its last package.
+dnf() { command dnf --setopt=timeout=15 --setopt=minrate=50000 "$@"; }
+
 case $1 in
     # The desktops as the Hyperscale spin's KIWI descriptions build them (releng/kiwi-descriptions, c10s,
     # components/desktop-environments.xml): DesktopCommon, then GNOME-Desktop or KDE-Desktop. EL 10 has no

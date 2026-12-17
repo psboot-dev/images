@@ -4,6 +4,10 @@
 # the machine's random seed.
 set -euxo pipefail
 
+# A mirror that gives under 50 kB/s for 15 s is left for the next one: dnf's own limit (1 kB/s for 30 s) let one
+# EPEL mirror hold a KDE install for over ten minutes on its last package.
+dnf() { command dnf --setopt=timeout=15 --setopt=minrate=50000 "$@"; }
+
 case $1 in
     # The CentOS Hyperscale SIG's repositories, spin release and kernel.
     hyperscale)
