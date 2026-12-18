@@ -1,0 +1,11 @@
+# Scratch (not for main): what initial-setup-gui-wayland-cosmic runs.
+name: scratch-firstboot
+on:
+  push:
+    branches: [claude/project-thread-ro1bxs]
+jobs:
+  probe:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo podman run --rm -v $PWD/.atomic-test:/t:Z ghcr.io/psboot-dev/ps5-almalinux-cosmic:10-kitten bash /t/cosmic.sh
