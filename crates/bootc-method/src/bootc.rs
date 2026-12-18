@@ -181,11 +181,12 @@ pub fn deploy(i: &Install) -> Res {
     let mut args = vec!["install", "to-filesystem", &source, &target_ref, &spec, "--skip-fetch-check"];
     args.extend(backend_args(i.backend));
     args.extend(i.fs.kargs.iter().flat_map(|k| ["--karg", k]));
-    let boot = match i.backend {
-        Backend::Composefs if !mounts_boot(i.args) => Some(boot_mount(&probe(&bootc_esp(i.part)?)?.1)),
+    let esp = match i.backend {
+        Backend::Composefs if !mounts(i.args, BOOT) => Some(esp_mount(&probe(&bootc_esp(i.part)?)?.1, BOOT)),
+        Backend::Ostree if !mounts(i.args, BOOT_EFI) => ostree_esp(i.part).map(|uuid| esp_mount(&uuid, BOOT_EFI)),
         _ => None,
     };
-    args.extend(boot.iter().flat_map(|k| ["--karg", k.as_str()]));
+    args.extend(esp.iter().flat_map(|k| ["--karg", k.as_str()]));
     args.extend(i.args.iter().map(String::as_str));
     args.push(TARGET);
     // On an SELinux host where bootc still cannot enter install_t, bootc installs in permissive mode.
@@ -241,22 +242,45 @@ fn bootc_esp(part: &str) -> Res<String> {
     esps_on(part)?.into_iter().next().ok_or_else(|| format!("no ESP on the disk of {part} for composefs's boot files"))
 }
 
-/// The kernel argument that mounts composefs's ESP, by its file system's UUID, on the image's empty /boot, where
-/// bootc and bootctl look for the boot entries. systemd-gpt-auto-generator would mount it there, but on a composefs
-/// root that root= names it finds no disk under the overlay and mounts nothing; on a Mac it would also take the
-/// disk's first ESP, which need not be this one. bootc carries the argument into every later entry, as it does its
-/// own systemd.mount-extra= for a separate /boot.
-fn boot_mount(esp_uuid: &str) -> String {
+/// The ESP an ostree install mounts on /boot/efi, by its file system's UUID: its disk's only one, which ostree's bootc
+/// does not choose. None where the disk has none, or several (another system's may be first), or it has no FAT yet.
+fn ostree_esp(part: &str) -> Option<String> {
+    let esps = esps_on(part).inspect_err(|e| log(&format!("no ESP for /boot/efi: {e}"))).ok()?;
+    let [esp] = &esps[..] else {
+        if !esps.is_empty() {
+            log(&format!("nothing on /boot/efi: the disk of {part} has the ESPs {}", esps.join(", ")));
+        }
+        return None;
+    };
+    match probe(esp) {
+        Ok((kind, uuid)) if kind == "vfat" => Some(uuid),
+        _ => {
+            log(&format!("nothing on /boot/efi: {esp} has no FAT"));
+            None
+        }
+    }
+}
+
+/// Where the installed system mounts its ESP: composefs's on its image's empty /boot, where bootc and bootctl look for
+/// the boot entries; ostree's on /boot/efi, where psbootctl updates the platform's loader.
+const BOOT: &str = "/boot";
+const BOOT_EFI: &str = "/boot/efi";
+
+/// The kernel argument that mounts the ESP with the file system UUID `esp_uuid` on `at`, as the boot loader no longer
+/// does. systemd-gpt-auto-generator would mount it, but on a composefs root that root= names it finds no disk under
+/// the overlay and mounts nothing; on a Mac it would also take the disk's first ESP, which need not be this one. bootc
+/// carries the argument into every later entry, as it does its own systemd.mount-extra= for a separate /boot.
+fn esp_mount(esp_uuid: &str, at: &str) -> String {
     format!(
-        "systemd.mount-extra=UUID={esp_uuid}:/boot:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
+        "systemd.mount-extra=UUID={esp_uuid}:{at}:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
     )
 }
 
-/// Whether the arguments for bootc already mount something on /boot: convert's from the old install, say.
-fn mounts_boot(args: &[String]) -> bool {
+/// Whether the arguments for bootc already mount something on `at`: convert's from the old install, say.
+fn mounts(args: &[String], at: &str) -> bool {
     args.iter()
         .filter_map(|a| a.strip_prefix("--karg=").unwrap_or(a).strip_prefix("systemd.mount-extra="))
-        .any(|m| m.split(':').nth(1) == Some("/boot"))
+        .any(|m| m.split(':').nth(1) == Some(at))
 }
 
 /// The root= of every entry bootc writes: the file system's UUID, which needs no partition table that udev can read.
@@ -392,16 +416,22 @@ mod tests {
     }
 
     #[test]
-    fn boot_mounts() {
+    fn esp_mounts() {
         assert_eq!(
-            boot_mount("ABCD-1234"),
+            esp_mount("ABCD-1234", BOOT),
             "systemd.mount-extra=UUID=ABCD-1234:/boot:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
         );
+        assert_eq!(
+            esp_mount("ABCD-1234", BOOT_EFI),
+            "systemd.mount-extra=UUID=ABCD-1234:/boot/efi:vfat:umask=0077,shortname=winnt,nofail,x-systemd.device-timeout=30s"
+        );
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(mounts_boot(&args(&["--karg", &boot_mount("ABCD-1234")])));
-        assert!(mounts_boot(&args(&["--karg=quiet", "--karg=systemd.mount-extra=LABEL=b:/boot:ext4"])));
-        assert!(!mounts_boot(&args(&["--karg", "systemd.mount-extra=UUID=x:/boot/efi:vfat"])));
-        assert!(!mounts_boot(&args(&["--karg", "systemd.mount-extra=PARTLABEL=home:/var/home:ext4", "quiet"])));
+        assert!(mounts(&args(&["--karg", &esp_mount("ABCD-1234", BOOT)]), BOOT));
+        assert!(!mounts(&args(&["--karg", &esp_mount("ABCD-1234", BOOT)]), BOOT_EFI));
+        assert!(mounts(&args(&["--karg=quiet", "--karg=systemd.mount-extra=LABEL=b:/boot:ext4"]), BOOT));
+        assert!(!mounts(&args(&["--karg", "systemd.mount-extra=UUID=x:/boot/efi:vfat"]), BOOT));
+        assert!(mounts(&args(&["--karg", "systemd.mount-extra=UUID=x:/boot/efi:vfat"]), BOOT_EFI));
+        assert!(!mounts(&args(&["--karg", "systemd.mount-extra=PARTLABEL=home:/var/home:ext4", "quiet"]), BOOT));
     }
 
     #[test]

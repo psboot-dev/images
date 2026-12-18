@@ -4,7 +4,8 @@
 # psboot's ESP with its files, free space, the system recovery last), target=free makes the root's partition in the
 # free space, the recovery one slot up, and installs ext4 on ostree there through the list's runtime. The table, the
 # kernel's partitions, every other byte of the disk and the ESP's files are checked; the root gets its file system
-# and label, a boot entry in its /boot with root=UUID= and the image's kernel, and follows the registry's image.
+# and label, a boot entry in its /boot with root=UUID=, the ESP on /boot/efi and the image's kernel, and follows the
+# registry's image.
 # Then `psboot-install remove` takes the partition out again: the table and the kernel's are as before. composefs,
 # which keeps its boot files on psboot's ESP, is refused with nothing written while the settings name no ESP; with
 # esp= it makes the one partition, its entry and kernel go on that ESP beside psboot's files, which stay byte for
@@ -186,6 +187,8 @@ echo "$entry"
 fs_uuid="$(blkid -p -o value -s UUID "$PART")"
 [ -n "$fs_uuid" ]
 grep -q "^options .*root=UUID=$fs_uuid " <<<"$entry"
+# The booted system mounts its disk's ESP, psboot's, on /boot/efi.
+grep -qF " systemd.mount-extra=UUID=$(blkid -p -o value -s UUID "${LOOP}p3"):/boot/efi:vfat:" <<<"$entry"
 # The image's kernel and initramfs, found as psboot finds an entry's files: in the root's /boot, else the root.
 at() {
     local p="${1#/}"

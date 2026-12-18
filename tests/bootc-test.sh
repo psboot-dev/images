@@ -6,6 +6,7 @@
 # back to ostree and to ext4, again, finished, to ostree on btrfs, back, and again.
 # convert-usb: a USB drive's ext4 on ostree to composefs, back, again, and finished; the image needs
 # /usr/lib/psboot, whose psboot goes back on the FAT.
+# Each entry the method writes mounts its disk's ESP: composefs's on /boot, ostree's on /boot/efi.
 # With PSBOOT_PS5_TESTS=<psboot-ps5's test binary>, ostree also gives the installed disk's entry its tries.
 # Usage: sudo env PSBOOT_INSTALL_RUNTIME=<ref> tests/bootc-test.sh <ps5-install with test-hooks> ostree|composefs|convert|convert-usb <image>
 set -euo pipefail
@@ -39,6 +40,16 @@ root_is() {
     grep -q "^options .*root=UUID=$uuid " <<<"$2"
 }
 
+# esp_on ESP AT ENTRY: the booted system mounts ESP, its disk's, on AT (/boot for composefs, /boot/efi for ostree) by
+# the entry's own argument, and nothing else there.
+esp_on() {
+    local uuid
+    uuid="$(blkid -p -o value -s UUID "$1")"
+    [ -n "$uuid" ] || return 1
+    grep -qF " systemd.mount-extra=UUID=$uuid:$2:vfat:" <<<"$3"
+    [ "$(grep -o "systemd.mount-extra=[^ ]*:/boot[/a-z]*:" <<<"$3" | wc -l)" = 1 ]
+}
+
 mkdir "$W/m"
 if [ "$BACKEND" = ostree ]; then
     disk $'label: gpt\ntype=linux, name=ps5root-m2'
@@ -51,6 +62,8 @@ if [ "$BACKEND" = ostree ]; then
     root_is "${LOOP}p1" "$entry"
     grep -q '^options .*rootflags=compress=zstd:1' <<<"$entry"
     [ -d "$W/m/boot/efi" ]
+    # The disk has no ESP: nothing to mount on /boot/efi.
+    if grep -q 'systemd.mount-extra=' <<<"$entry"; then exit 1; fi
     deploy="$(echo "$W"/m/ostree/deploy/*/deploy/*.0)"
     ls "$deploy"/usr/lib/modules/*/vmlinuz
     getfattr -n security.selinux "$deploy/usr/bin/bash" | grep -q system_u
@@ -110,6 +123,7 @@ if [ "$BACKEND" = convert-usb ]; then
         echo "$entry"
         root_is "${LOOP}p2" "$entry"
         grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
+        esp_on "${LOOP}p1" /boot "$entry"
         # psboot, not systemd-boot, and the drive's own files.
         [ -s "$W/m/psboot/uboot-shim" ] && [ -f "$W/m/cmdline.txt" ]
         # A UKI with a kernel in it, not systemd-boot.
@@ -189,6 +203,7 @@ if [ "$BACKEND" = convert ]; then
         echo "$entry"
         root_is "${LOOP}p1" "$entry"
         grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
+        esp_on "${LOOP}p2" /boot "$entry"
         umount "$W/m"
     }
     "$BIN" method convert --target m2 --filesystem btrfs --backend composefs --yes
@@ -223,7 +238,9 @@ if [ "$BACKEND" = convert ]; then
         [ -d "$W/m/ps5-composefs/composefs" ] && [ ! -e "$W/m/composefs" ]
         [ "$(cat "$W/m/ostree/deploy/default/var/home/ps5test/file")" = kept ]
         grep -q '^ps5test:' "$W"/m/ostree/deploy/default/deploy/*.0/etc/passwd
-        root_is "${LOOP}p1" "$(cat "$W"/m/boot/loader/entries/*.conf)"
+        entry="$(cat "$W"/m/boot/loader/entries/*.conf)"
+        root_is "${LOOP}p1" "$entry"
+        esp_on "${LOOP}p2" /boot/efi "$entry"
         umount "$W/m"
     }
     "$BIN" method convert --target m2 --backend ostree --yes
@@ -277,6 +294,7 @@ entry="$(cat "$W"/m/loader/entries/*.conf)"
 echo "$entry"
 root_is "${LOOP}p1" "$entry"
 grep -Eq '^options .*composefs(\.digest)?=' <<<"$entry"
+esp_on "${LOOP}p2" /boot "$entry"
 ls "$W"/m/EFI/Linux/bootc_composefs-*/
 umount "$W/m"
 [ ! -e /run/psboot-install-runtime ]
