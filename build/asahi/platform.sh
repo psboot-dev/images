@@ -19,8 +19,8 @@ includepkgs=asahi-scripts dracut-asahi linux-firmware-vendor asahi-battery updat
 EOF
 }
 
-# The kernel-16k packages of KERNEL's repository that the image takes (modules-extra only where the base had it).
-KERNEL_16K="kernel-16k kernel-16k-core kernel-16k-modules kernel-16k-modules-core kernel-16k-modules-extra"
+# KERNEL's repository's kernel-16k packages: those the image takes, and the rest (kernel-16k-devel) to install later.
+KERNEL_16K="kernel-16k*"
 
 # The SIG's copr, kept in the image: Mesa with the Asahi GPU driver (EL's has none), and for KERNEL=hyperscale its
 # kernel-16k. Only what the current builds make: older builds' va, vdpau and xatracker drivers are still there and
