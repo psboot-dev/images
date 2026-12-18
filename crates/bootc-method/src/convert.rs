@@ -207,11 +207,15 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     let b =
         Beside { image: &image, source, root, esp: &d.esp, fs, from: backend_now, to, entries: &entries, args: &args };
     beside(&b, d.format_esp)?;
-    if to == Backend::Composefs && !d.format_esp {
-        // bootctl wrote systemd-boot onto an ESP that also holds the platform's loader. The new install's tree tells
-        // the installer to put the loader from that tree back on the ESP.
-        bootc::mount_deployment("/deployment")?;
-        bootc::write_tree("/deployment")?;
+    // The new install's tree tells the installer to put the platform's loader from that tree on the ESP: bootctl wrote
+    // systemd-boot onto it (composefs), or it is the root's own (`--format-esp`), which the system mounts and boots from.
+    match to {
+        Backend::Composefs => {
+            bootc::mount_deployment("/deployment")?;
+            bootc::write_tree("/deployment")?;
+        }
+        Backend::Ostree if d.format_esp => bootc::write_tree(TARGET)?,
+        Backend::Ostree => {}
     }
     unsafe { libc::sync() };
     log(&format!("done: start Linux from it; when it works: {} --finish", d.again));
