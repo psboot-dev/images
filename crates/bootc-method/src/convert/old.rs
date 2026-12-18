@@ -165,13 +165,17 @@ fn image_args(dep: &Path) -> Res<Vec<String>> {
 }
 
 /// The arguments in `options`, the old install's default entry's, that neither the install set (the root, how it is
-/// mounted, ostree's deployment) nor `image`, its image's arguments, has. They were added by hand or by a tool of the
-/// system's.
+/// mounted, ostree's deployment, where its ESP is mounted) nor `image`, its image's arguments, has. They were added by
+/// hand or by a tool of the system's.
 fn added_args(options: &str, image: &[String]) -> Res<Vec<String>> {
     if options.contains(['"', '\'']) {
         return Err("one of its arguments is quoted".into());
     }
-    let installs = |a: &str| a == "rw" || ["root=", "rootflags=", "ostree="].iter().any(|p| a.starts_with(p));
+    let esp = |a: &str| {
+        let at = a.strip_prefix("systemd.mount-extra=").and_then(|m| m.split(':').nth(1));
+        at.is_some_and(|at| at == "/boot" || at == "/boot/efi")
+    };
+    let installs = |a: &str| a == "rw" || esp(a) || ["root=", "rootflags=", "ostree="].iter().any(|p| a.starts_with(p));
     let mut added: Vec<String> = vec![];
     for a in options.split_whitespace().filter(|a| !installs(a) && !image.iter().any(|i| i == a)) {
         if !added.iter().any(|x| x == a) {
@@ -274,6 +278,9 @@ mod tests {
         let options = "root=UUID=1 rw rootflags=compress=zstd:1 console=tty0 idle=halt nosmt \
                        ostree=/ostree/boot.1/default/ab/0 mitigations=off quiet quiet";
         assert_eq!(added_args(options, &image), s(&["mitigations=off", "quiet"]));
+        let esp = "systemd.mount-extra=UUID=AB-CD:/boot/efi:vfat:umask=0077 systemd.mount-extra=UUID=AB-CD:/boot:vfat";
+        let home = "systemd.mount-extra=LABEL=h:/var/home:ext4";
+        assert_eq!(added_args(&format!("root=UUID=1 {esp} {home}"), &image), s(&[home]));
         assert_eq!(added_args("root=UUID=1 rw console=tty0", &image), s(&[]));
         assert!(added_args("root=UUID=1 a=\"b c\"", &image).is_err());
     }
