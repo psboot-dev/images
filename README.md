@@ -37,7 +37,9 @@ An installed system moves to another image or release with
 An image whose inputs (its base's and kernel image's digests, `Containerfile`, `build/` with the psboot-ps5 and
 psboot-asahi pins, the images workflow, the ps5 images' runtime, and the ISO week, for the packages the build installs
 from the distribution's repositories) are those in the `dev.psboot.images.inputs` label of the signed image it would
-replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds nothing new.
+replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds nothing new. The runtime is
+built again when upstream pushes a new `rust` or `fedora-minimal` image under the tag in
+[`runtime/Containerfile`](runtime/Containerfile), and every ps5 image with it.
 
 CI signs every pushed digest with cosign (keyless; the `.sig` tag format, the one containers/image
 reads). The images carry no policy that checks it.
@@ -72,7 +74,8 @@ the display manager, on Arch, Debian and ALT's Onyx.
 ### Kernels
 
 [`kernel/`](kernel) builds `ghcr.io/<owner>/<platform>-kernel`: OCI images holding the kernel as RPMs
-(`/rpm`, `/alt`), a pacman package (`/pacman`) and a `.deb` (`/deb`), which the family scripts install.
+(`/rpm`, `/alt`), a pacman package (`/pacman`) and a `.deb` (`/deb`), which the family scripts install
+(`asahi-kernel`: the `.deb` only).
 
 | Image | Source and pins |
 |---|---|
@@ -212,8 +215,7 @@ distribution builds an Apple Silicon kernel, the image takes that `kernel-16k` i
 (`"kernel"` in `.github/images.json`): `fedora-asahi`, Fedora Asahi Remix's `@asahi/kernel` copr
 (`/etc/yum.repos.d/fedora-asahi-copr.repo`, with the remix's `asahi-platform-metapackage`), and `hyperscale`, the
 CentOS Hyperscale SIG's `@centoshyperscale/asahi` copr (`/etc/yum.repos.d/hyperscale-asahi-copr.repo`), both kept enabled for those
-packages only. The others (Debian) take `ghcr.io/<owner>/asahi-kernel`'s: a `linux-asahi` .deb, and
-`kernel-asahi*` and `asahi-platform` RPMs, which an rpm image without `"kernel"` takes. The layer
+packages only. The others (Debian) take `ghcr.io/<owner>/asahi-kernel`'s `linux-asahi` .deb. The layer
 ([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
 and Debian bases) adds Asahi's userspace from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi
 repository, with its `asahi-platform-metapackage` where it installs (not AlmaLinux: no `update-m1n1`);
@@ -287,7 +289,7 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 | `ps5-platform` RPM (ps5-linux-image's helpers) | none stated upstream |
 | psboot-ps5's `rootfs.tar` (psboot, `psboot-ps5`, `ps5-install`, their units) and `psboot.tar` (`psbootctl`, its units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
 | `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s, and the `psboot` package's (rpm bases) or `psboot.tar`'s |
-| `asahi-kernel` image, `kernel-asahi*` RPMs | GPL-2.0-only (`asahi-platform`, the kernel pin: Apache-2.0) |
+| `asahi-kernel` image | GPL-2.0-only |
 | `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT), U-Boot (GPL-2.0) and psboot (rpm bases: as `rootfs.tar`), with the `psboot` package (Apache-2.0, MIT (musl), MPL-2.0 (Rust crates)) |
 
 The kernel source is named by the kernel image's labels: this repository at `org.opencontainers.image.revision`,

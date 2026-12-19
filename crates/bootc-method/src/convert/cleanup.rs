@@ -1,6 +1,6 @@
 //! `--rollback` and `--finish`: the new install or the old one deleted, and the composefs boot files with it.
 use super::etc::ETC_CARRIED;
-use super::moving::{deployment, new_entries, old_dir, remove, resume_move, unlock_ostree, var_of};
+use super::moving::{deployment, new_entries, old_dir, pending_move, remove, resume_move, unlock_ostree, var_of};
 use super::old::{Old, old_install};
 use super::{Drive, SAVED, err, other};
 use crate::bootc::Backend;
@@ -8,35 +8,43 @@ use crate::sys::{Res, ask, log, run, unused, with_mounted};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Runs f with the root mounted and the backend whose old install waits there, if any.
-fn with_root(root: &str, f: impl FnOnce(&Path, Option<Backend>) -> Res) -> Res {
+/// Runs f with the root mounted, the backend whose old install waits there, if any, and the move of it that an earlier
+/// convert did not finish ([`pending_move`]), which f asks about before it finishes it.
+fn with_root(root: &str, f: impl FnOnce(&Path, Option<Backend>, Option<String>) -> Res) -> Res {
     unused(root)?;
     with_mounted(root, |m| {
-        resume_move(m)?;
-        let half = Backend::ALL.into_iter().find(|&b| m.join(old_dir(b)).is_dir());
+        let (moving, pending) = pending_move(m).unzip();
+        let half = moving.or_else(|| Backend::ALL.into_iter().find(|&b| m.join(old_dir(b)).is_dir()));
         if half.is_none() && !m.join(SAVED).is_dir() {
             return Err(format!("{root} has no old install and no {SAVED}: nothing converted"));
         }
-        f(m, half)
+        f(m, half, pending)
     })
 }
 
 /// Back to the old install; the file system stays (btrfs -> ext4 is a convert of its own).
 pub fn rollback(d: &Drive, yes: bool) -> Res {
     let mut dropped = None;
-    with_root(&d.root, |m, half| {
+    with_root(&d.root, |m, half, pending| {
         let Some(from) = half else {
             return Err("no old install waits there: --filesystem ext4 brings back ext4".into());
         };
         let old_root = m.join(old_dir(from));
-        let old = old_install(&old_root, from, &[])?;
+        // Half way through a move, the old install is read once it is all in old_root.
+        let old = if pending.is_none() { Some(old_install(&old_root, from, &[])?) } else { None };
         let to = other(from);
         dropped = Some(to);
+        let first = pending.as_ref().map_or(String::new(), |p| format!("{p}, then "));
         ask(
             yes,
-            &format!("This deletes the {} install and puts the old {} one back.", to.name(), from.name()),
+            &format!("This {first}deletes the {} install and puts the old {} one back.", to.name(), from.name()),
             "ROLLBACK",
         )?;
+        resume_move(m)?;
+        let old = match old {
+            Some(o) => o,
+            None => old_install(&old_root, from, &[])?,
+        };
         put_back(m, from, &old)?;
         unsafe { libc::sync() };
         log(&format!("the old {} install is back", from.name()));
@@ -72,11 +80,12 @@ fn put_back(m: &Path, from: Backend, old: &Old) -> Res {
 
 pub fn finish(d: &Drive, yes: bool) -> Res {
     let mut from = None;
-    with_root(&d.root, |m, half| {
+    with_root(&d.root, |m, half, pending| {
         from = half;
         if let Some(from) = half {
             let old_root = m.join(old_dir(from));
-            if deployment(m, other(from)).is_none() {
+            // The old install is moved before the new one is installed.
+            if pending.is_some() || deployment(m, other(from)).is_none() {
                 return Err(format!("no {} deployment: run convert first", other(from).name()));
             }
             let old = old_install(&old_root, from, &[])?;

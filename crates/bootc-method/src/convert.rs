@@ -16,7 +16,7 @@ use crate::bootc::{self, Backend, EFI_MOUNT, EXT4, Filesystem, Install, TARGET};
 use crate::sys::{Res, ask, live, log, ok, platform_program, probe, run, unused, with_mounted, with_mounted_as};
 use etc::{ETC_CARRIED, carry_etc_once};
 use moving::{
-    KEEP, deployment, move_old, moving_dir, mutable, new_entries, old_dir, remove, resume_move, unlock_ostree, var_of,
+    KEEP, deployment, move_old, mutable, new_entries, old_dir, pending_move, remove, resume_move, unlock_ostree, var_of,
 };
 use old::{Entry, esp_entries, old_install};
 use plan::{FsStep, Now, plan};
@@ -81,12 +81,14 @@ pub fn start(d: &Drive, w: &Want, yes: bool) -> Res {
     unused(root)?;
     let (kind, _) = probe(root)?;
     let fs_now = Filesystem::named(&kind)?;
-    let mut moving = false;
+    let mut pending = None;
     with_mounted_as(root, &["-o", "ro"], |m| {
-        moving = Backend::ALL.into_iter().any(|b| m.join(moving_dir(b)).is_dir());
+        pending = pending_move(m).map(|p| p.1);
         Ok(())
     })?;
-    if moving {
+    if let Some(p) = pending {
+        // What else convert does is read from the old install once all of it is in its place.
+        ask(yes, &format!("This {p}; then it says what else it does and asks again."), "CONVERT")?;
         with_mounted(root, resume_move)?;
     }
     let (backend_now, half) = backend_of(root)?;
@@ -302,17 +304,54 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
     };
     carry_etc_once(&old_root.join(ETC_CARRIED), &od.join("etc"), &base, &dep.join("etc"))?;
 
-    let old_var = old_root.join(&old.var);
-    let new_var = var_of(t, &dep, b.to);
-    if old_var.is_dir() {
-        if new_var.exists() {
-            let image_var = new_var.with_file_name("var.image");
-            fs::rename(&new_var, &image_var).map_err(err(&new_var))?;
-            mutable(&image_var)?;
-            fs::remove_dir_all(&image_var).map_err(err(&image_var))?;
-        }
-        fs::rename(&old_var, &new_var).map_err(err(&old_var))?;
-        log("/var: the old install's, moved");
+    move_var(&old_root.join(&old.var), &var_of(t, &dep, b.to))
+}
+
+/// Puts old_var, the old install's /var, in place of new_var, the new install's. The image's /var goes by way of
+/// var.image beside it, which a run that stopped in between leaves behind.
+fn move_var(old_var: &Path, new_var: &Path) -> Res {
+    let image_var = new_var.with_file_name("var.image");
+    let remove_image_var = || {
+        mutable(&image_var)?;
+        fs::remove_dir_all(&image_var).map_err(err(&image_var))
+    };
+    if image_var.is_dir() {
+        remove_image_var()?;
     }
+    if !old_var.is_dir() {
+        return Ok(());
+    }
+    if new_var.exists() {
+        fs::rename(new_var, &image_var).map_err(err(new_var))?;
+        remove_image_var()?;
+    }
+    fs::rename(old_var, new_var).map_err(err(old_var))?;
+    log("/var: the old install's, moved");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn var_moved() {
+        let d = std::env::temp_dir().join(format!("ps5-convert-var-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (old_var, new_var, image_var) = (d.join("old/var"), d.join("new/var"), d.join("new/var.image"));
+        // A run stopped after the image's /var became var.image, before it was deleted.
+        for v in [&old_var, &image_var] {
+            fs::create_dir_all(v.join("lib")).unwrap();
+        }
+        fs::write(old_var.join("home"), "old").unwrap();
+        move_var(&old_var, &new_var).unwrap();
+        assert!(!old_var.exists() && !image_var.exists());
+        assert_eq!(fs::read_to_string(new_var.join("home")).unwrap(), "old");
+        fs::create_dir_all(old_var.join("lib")).unwrap();
+        fs::write(old_var.join("home"), "older").unwrap();
+        move_var(&old_var, &new_var).unwrap();
+        assert!(!old_var.exists() && !image_var.exists());
+        assert_eq!(fs::read_to_string(new_var.join("home")).unwrap(), "older");
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

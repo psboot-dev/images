@@ -68,6 +68,12 @@ pub(super) fn move_old(t: &Path, from: Backend) -> Res {
     Ok(())
 }
 
+/// The backend whose old install [`resume_move`] finishes moving on `m`, and what that does, for a question.
+pub(super) fn pending_move(m: &Path) -> Option<(Backend, String)> {
+    let b = Backend::ALL.into_iter().find(|&b| m.join(moving_dir(b)).is_dir())?;
+    Some((b, format!("finishes moving the old install to /{}, which an earlier convert stopped in", old_dir(b))))
+}
+
 /// Finishes a move of the old install that an earlier run did not finish.
 pub(super) fn resume_move(m: &Path) -> Res {
     for b in Backend::ALL.into_iter().filter(|&b| m.join(moving_dir(b)).is_dir()) {
