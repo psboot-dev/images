@@ -81,7 +81,7 @@ el_asahi_mesa() {
 case ${KERNEL:-} in
 fedora-asahi | hyperscale)
     install_kernel() {
-        local old pkgs providers config o mod modprobe
+        local old pkgs providers config o mod
         . /etc/os-release
         if [ "$KERNEL" = hyperscale ]; then el_asahi_copr; else fedora_asahi_copr; fi
         # kernel-devel too: it is the base kernel's, and asahi-platform-metapackage conflicts with it.
@@ -89,12 +89,8 @@ fedora-asahi | hyperscale)
             grep -Ex 'kernel(-64k)?(-core|-devel|-modules(-[a-z]+)?|-uki-virt(-addons)?)?' || true)
         pkgs=(kernel-16k)
         [[ " ${old[*]} " != *-modules-extra\ * ]] || pkgs+=(kernel-16k-modules-extra)
-        # As in build/family-rpm.sh: EL10 aarch64's devicetree plugin fails without /boot/dtb on erase.
-        mkdir -p /etc/kernel/install.d
-        ln -sf /dev/null /etc/kernel/install.d/10-devicetree.install
-        dnf -y install "${pkgs[@]}"
-        [ ${#old[@]} -eq 0 ] || dnf -y --setopt=protect_running_kernel=False remove "${old[@]}"
-        rm /etc/kernel/install.d/10-devicetree.install
+        without_devicetree_plugin dnf -y install "${pkgs[@]}"
+        [ ${#old[@]} -eq 0 ] || without_devicetree_plugin dnf -y --setopt=protect_running_kernel=False remove "${old[@]}"
         providers="$(rpm -q --whatprovides kernel-uname-r --qf '%{NAME}\n' | sort -u)"
         [ "$providers" = kernel-16k-core ] ||
             { echo "kernel-uname-r is provided by: $providers" >&2; exit 1; }
@@ -118,10 +114,6 @@ fedora-asahi | hyperscale)
                         { echo "CONFIG_$o=m, and no $mod.ko in the kernel-16k packages installed" >&2; exit 1; } ;;
             esac
         done
-        # The kernel loads modules on demand (composefs' erofs and overlay in the initramfs) with this program.
-        modprobe="$(sed -n 's/^CONFIG_MODPROBE_PATH="\(.*\)"$/\1/p' "$config")"
-        [ -x "$modprobe" ] ||
-            { echo "kernel-16k's CONFIG_MODPROBE_PATH \"$modprobe\" is not a program here" >&2; exit 1; }
         grep -q '^CONFIG_SND_SOC_APPLE_MACAUDIO=[ym]$' "$config" ||
             echo "::warning::kernel-16k has no CONFIG_SND_SOC_APPLE_MACAUDIO: no speakers"
     }

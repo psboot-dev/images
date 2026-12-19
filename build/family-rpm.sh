@@ -1,13 +1,30 @@
 # shellcheck shell=bash
 
+# EL10 aarch64's devicetree kernel-install plugin fails without /boot/dtb on erase.
+DEVICETREE_PLUGIN=/etc/kernel/install.d/10-devicetree.install
+
+# without_devicetree_plugin <command...>: runs it with the plugin masked, unless the base has a file of that name;
+# what the mask made goes again.
+without_devicetree_plugin() {
+    local dir made=()
+    if [ -e "$DEVICETREE_PLUGIN" ] || [ -L "$DEVICETREE_PLUGIN" ]; then
+        "$@"
+        return
+    fi
+    dir="$(dirname "$DEVICETREE_PLUGIN")"
+    [ -d "$dir" ] || made+=("$dir")
+    [ -d "$(dirname "$dir")" ] || made+=("$(dirname "$dir")")
+    mkdir -p "$dir"
+    ln -s /dev/null "$DEVICETREE_PLUGIN"
+    "$@"
+    rm "$DEVICETREE_PLUGIN"
+    [ ${#made[@]} -eq 0 ] || rmdir --ignore-fail-on-non-empty "${made[@]}"
+}
+
 install_kernel() {
-    # Also drops what needs the stock kernel (akmods kmod-*). EL10 aarch64's
-    # devicetree kernel-install plugin fails without /boot/dtb on erase.
-    mkdir -p /etc/kernel/install.d
-    ln -sf /dev/null /etc/kernel/install.d/10-devicetree.install
-    dnf -y --disablerepo='*' --setopt=protect_running_kernel=False \
+    # Also drops what needs the stock kernel (akmods kmod-*).
+    without_devicetree_plugin dnf -y --disablerepo='*' --setopt=protect_running_kernel=False \
         install --allowerasing /ctx-kernel/rpm/*.rpm
-    rm /etc/kernel/install.d/10-devicetree.install
 
     local providers
     providers="$(rpm -q --whatprovides kernel-uname-r --qf '%{NAME}\n' | sort -u)"
