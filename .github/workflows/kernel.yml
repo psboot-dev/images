@@ -102,11 +102,15 @@ jobs:
           echo "psboot_ps5=$(dirname "$k")" >> "$GITHUB_OUTPUT"
           ref="$REF"
           patches_ref=
-          if [ -n "$ref" ]; then
+          if [[ $ref =~ ^[0-9a-f]{7,40}$ ]]; then
+            patches_ref="$ref"
+          elif [ -n "$ref" ]; then
             # A branch or tag as the commit it names now: a build of it is not reused once it moves.
             repo="$(sed -nE 's/^PATCHES_REPO="\$\{PATCHES_REPO:-([^}]+)\}"$/\1/p' "$k/source.sh")"
-            sha="$(git ls-remote "$repo" "refs/heads/$ref" "refs/tags/$ref" "refs/tags/$ref^{}" | tail -n 1 | cut -f1)"
-            ref="${sha:-$ref}"
+            [ -n "$repo" ] || { echo "::error::no PATCHES_REPO default in psboot-ps5's kernel/source.sh"; exit 1; }
+            refs="$(git ls-remote "$repo" "refs/heads/$ref" "refs/tags/$ref" "refs/tags/$ref^{}")"
+            ref="$(tail -n 1 <<<"$refs" | cut -f1)"
+            [ -n "$ref" ] || { echo "::error::no branch or tag $REF in $repo"; exit 1; }
             patches_ref="$ref"
           else
             ref="$(cut -d" " -f1 "$k/ps5-linux-patches.rev")"
