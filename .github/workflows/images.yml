@@ -39,7 +39,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: Containerfile|bases/*|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
+      paths: Containerfile|bases/*|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-ps5.spec|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
 
   variants:
     needs: changes
@@ -69,6 +69,7 @@ jobs:
           KERNEL_EVENT: ${{ github.event.workflow_run.event }}
           KERNEL_RUN: ${{ github.event.workflow_run.id }}
         run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
           # The free plan has 20 runners for all the repositories. 15 at most go to the images, so another run does
           # not wait behind them; a pull request shares those with the other pull requests whose CI is running now.
           parallel=15
@@ -84,11 +85,14 @@ jobs:
 
           # kernel: ogc = ps5-kernel-ogc (Bazzite's kernel); fedora-asahi, hyperscale = a repository's, no kernel image
           # (build/asahi/platform.sh). The payload lists the ps5 ones too. An image's tag is its base's
-          # (bazzite:stable -> ps5-bazzite:stable).
+          # (bazzite:stable -> ps5-bazzite:stable). A base made here (bases.yml) is named without ghcr.io/<owner>/.
+          ours='map_values(.images[]?.base |= if test("/") then . else "ghcr.io/\($o)/\(.)" end)'
+          json="$RUNNER_TEMP/images.json"
+          jq --arg o "$owner" "$ours" .github/images.json > "$json"
           up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
           variants="$(jq -c --arg k "$KERNEL_TAG" "$up"'[to_entries[] | .key as $p | .value.images[] | . + {platform: $p,
-            tag: (up as $t | if $k == "" then $t elif $t == "latest" then $k else "\($t)-\($k)" end)}]' .github/images.json)"
-          per_release="$(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name) \(.base) \(.kernel // "")"' .github/images.json)"
+            tag: (up as $t | if $k == "" then $t elif $t == "latest" then $k else "\($t)-\($k)" end)}]' "$json")"
+          per_release="$(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name) \(.base) \(.kernel // "")"' "$json")"
 
           # Bodhi also lists the previous release while it overlaps.
           if releases="$(curl -fsSL --retry 3 -H 'Accept: application/json' \
@@ -100,7 +104,8 @@ jobs:
               [ -n "$name" ] || continue
               for v in $releases; do
                 base="$repo:$v"
-                if ! skopeo inspect --raw "docker://$base" >/dev/null; then
+                if ! err="$(skopeo inspect --raw --retry-times 3 "docker://$base" 2>&1 >/dev/null)"; then
+                  grep -q 'manifest unknown' <<<"$err" || { echo "::error::$base: $err"; exit 1; }
                   echo "::notice::$base does not exist yet, skipping"
                   continue
                 fi
@@ -143,11 +148,13 @@ jobs:
                 # build/ps5/psboot-ps5.rev among them: the psboot-ps5 commit whose rootfs.tar the ps5 images take.
                 build/ps5/* | build/asahi/*) platforms+=("$(cut -d/ -f2 <<<"$f")") ;;
                 build/family-*.sh) families+=("$(sed 's|build/family-\(.*\)\.sh|\1|' <<<"$f")") ;;
-                # A pull request repacks the kernel for these families (Containerfile.repack); rpm takes main's.
+                # A pull request repacks the kernel for every family (Containerfile.repack).
                 kernel/deb.sh) families+=(deb) ;;
                 kernel/pacman.sh) families+=(pacman) ;;
-                kernel/rpm.sh | kernel/kernel-image-ps5.spec) families+=(alt) ;;
-                kernel/package.sh | kernel/Containerfile.repack) families+=(deb pacman alt) ;;
+                kernel/kernel-ps5.spec) families+=(rpm) ;;
+                kernel/kernel-image-ps5.spec) families+=(alt) ;;
+                kernel/rpm.sh) families+=(rpm alt) ;;
+                kernel/package.sh | kernel/Containerfile.repack) families+=(rpm deb pacman alt) ;;
                 bases/*/*) bases+=($(sed -n 's/^FROM .* AS \([a-z0-9-]*\)$/\1-bootc/p' "$(dirname "$f")/Containerfile" 2>/dev/null || true)) ;;
                 .github/workflows/bases.yml) bases_yml=true ;;
                 .github/images.json) ;;
@@ -158,8 +165,8 @@ jobs:
               # Entries new or changed in images.json, by platform, name and base (per_release: without the release).
               entries='[to_entries[] | .key as $p | (.value.images[]?, .value.per_release[]?) | . + {platform: $p}]'
               old="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/.github/images.json?ref=$base" |
-                jq -c "$entries")"
-              changed="$(jq -c --argjson old "$old" "$entries"' - $old | map({platform, name, base})' .github/images.json)"
+                jq --arg o "$owner" "$ours" | jq -c "$entries")"
+              changed="$(jq -c --argjson old "$old" "$entries"' - $old | map({platform, name, base})' "$json")"
               fam='def fam: if .name == "arch" then "pacman" elif .name == "debian" then "deb"
                 elif (.name | startswith("alt-")) then "alt" else "rpm" end;'
               # A kernel flavor: an image's kernel, else its platform's (ps5-kernel, asahi-kernel).
@@ -178,7 +185,7 @@ jobs:
           # A platform's first kernel comes from kernel.yml on main. The kernel images may still be private.
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN" >/dev/null
           for p in $(jq -r '[.[].platform] | unique[]' <<<"$variants"); do
-            k="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$p-kernel:${KERNEL_TAG:-latest}"
+            k="ghcr.io/$owner/$p-kernel:${KERNEL_TAG:-latest}"
             if ! skopeo inspect --raw "docker://$k" >/dev/null 2>&1; then
               echo "::warning::no $k yet: not building the $p images"
               variants="$(jq -c --arg p "$p" '[.[] | select(.platform != $p)]' <<<"$variants")"
@@ -199,14 +206,20 @@ jobs:
           variants="$(jq -c --arg b "${bases[*]}" 'map(.build_base = (.base | sub(":.*"; "") | split("/") | last |
             IN($b | split(" ")[])))' <<<"$variants")"
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
-          # The ps5 images' installer runtime (build/ps5/fetch.sh), one for the run: by digest once boot, which runs
-          # beside this, has built these sources; until then :latest, and the next run takes the digest.
+          # The ps5 images' installer runtime (build/ps5/fetch.sh), one for the run, by digest: boot builds these
+          # sources beside this, from the same commit, and a run that pushes waits for it.
           # shellcheck disable=SC2046 # one path per word
-          runtime="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-install-runtime:src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
+          runtime="ghcr.io/$owner/psboot-install-runtime:src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] && ! skopeo inspect --raw "docker://$runtime" >/dev/null 2>&1; then
+            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/boot.yml/runs?head_sha=$GITHUB_SHA" \
+                --jq '.workflow_runs[] | select(.status != "completed") | .id'); do
+              gh run watch "$id" -R "$GITHUB_REPOSITORY" -i 30 >/dev/null || true
+            done
+          fi
           if skopeo inspect --raw "docker://$runtime" > "$RUNNER_TEMP/runtime.json" 2>/dev/null; then
             echo "runtime=sha256:$(sha256sum < "$RUNNER_TEMP/runtime.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::no $runtime yet: the ps5 images' installer takes psboot-install-runtime:latest"
+            echo "::notice::no $runtime: ps5 images are built with psboot-install-runtime:latest and not pushed"
           fi
           jq -r '.[] | "\(.platform)-\(.name):\(.tag)  \(.base)"' <<<"$variants"
 
@@ -230,6 +243,13 @@ jobs:
       contents: read
       packages: write
       id-token: write
+    # A hung pull should not hold the runner for six hours.
+    timeout-minutes: 180
+    # Pushed and signed from main only; elsewhere only an experiment's kernel_tag (with psboot_ps5 too).
+    env:
+      PUSH: >-
+        ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || inputs.kernel_tag != '') &&
+        (!inputs.psboot_ps5 || inputs.kernel_tag != '') }}
     # On main a newer run's build waits for the older one's push.
     concurrency:
       group: image-${{ github.event.pull_request.number || 'main' }}-${{ matrix.platform }}-${{ matrix.name }}-${{ matrix.tag }}
@@ -264,6 +284,10 @@ jobs:
           RUNTIME: ${{ needs.variants.outputs.runtime }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          if [ "$PLATFORM" = ps5 ] && [ -z "$RUNTIME" ] && [ "$PUSH" = true ]; then
+            echo "::error::no psboot-install-runtime of this tree from boot: not pushing an image that names it by tag"
+            exit 1
+          fi
           # The kernel image may still be private.
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
@@ -323,8 +347,7 @@ jobs:
           fi
           # The same inputs as the image this would push, which is signed: not built again, so it keeps its digest.
           # By hand, force builds it all the same.
-          if [ -n "$inputs" ] && [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$FORCE" != true ] &&
-             { [ -z "$PSBOOT_PS5_REF" ] || [ -n "$KERNEL_TAG" ]; } &&
+          if [ -n "$inputs" ] && [ "$PUSH" = true ] && [ "$FORCE" != true ] &&
              sudo skopeo inspect --no-tags --retry-times 3 "docker://$image:$TAG" > "$RUNNER_TEMP/published.json" 2>/dev/null &&
              [ "$(jq -r '.Labels["dev.psboot.images.inputs"] // ""' "$RUNNER_TEMP/published.json")" = "$inputs" ]; then
             published="$(jq -r .Digest "$RUNNER_TEMP/published.json")"
@@ -337,9 +360,9 @@ jobs:
           fi
           # An entry with "mirror" has a base slow to pull (altlinux.space gives runners a few MB/s): main copies the
           # manifest it builds on to ghcr.io/<owner>/<name>:<tag>, so a new upstream one reaches the mirror before it
-          # is built, and the build pulls it from there by digest. A pull request takes the mirror when it has it.
+          # is built, and the build pulls it from there by digest. Elsewhere the build takes the mirror when it has it.
           if [ "$MIRROR" = true ] && [ -n "$base_digest" ]; then
-            [ "$GITHUB_EVENT_NAME" = pull_request ] || sudo skopeo copy --all --preserve-digests --retry-times 3 \
+            [ "$GITHUB_REF" != refs/heads/main ] || sudo skopeo copy --all --preserve-digests --retry-times 3 \
               "docker://$base" "docker://ghcr.io/$owner/$NAME:${BASE##*:}"
             if sudo skopeo inspect --raw "docker://ghcr.io/$owner/$NAME@$base_digest" >/dev/null 2>&1; then
               base="ghcr.io/$owner/$NAME@$base_digest"
@@ -357,13 +380,11 @@ jobs:
             base=localhost/base
           fi
           # kernel.yml packages only on main: a pull request repacks with this tree's kernel/ scripts.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$kernel" != localhost/no-kernel ]; then
             family="$(sudo podman run --rm -v "$PWD/build/family.sh:/family.sh:ro" "$base" sh /family.sh)"
-            if [ "$family" != rpm ]; then
-              sudo podman build --target "$family" --build-arg KERNEL_IMAGE="$kernel" --build-arg PLATFORM="$PLATFORM" \
-                -t "localhost/$PLATFORM-kernel-pr" -f kernel/Containerfile.repack kernel
-              kernel="localhost/$PLATFORM-kernel-pr"
-            fi
+            sudo podman build --target "$family" --build-arg KERNEL_IMAGE="$kernel" --build-arg PLATFORM="$PLATFORM" \
+              -t "localhost/$PLATFORM-kernel-pr" -f kernel/Containerfile.repack kernel
+            kernel="localhost/$PLATFORM-kernel-pr"
           fi
           # psboot-ps5's rootfs.tar and the installer's runtime, in build/ps5/fetched. sudo-rs drops -E: pass by name.
           if [ "$PLATFORM" = ps5 ]; then
@@ -397,8 +418,7 @@ jobs:
           fi
           if sudo podman run --rm "$IMAGE:latest" test -x /usr/bin/pacman; then
             sudo podman run --rm "$IMAGE:latest" pacman -Q linux-ps5
-            # The stock kernel must be refused: pacman asks whether to
-            # remove linux-ps5, and --noconfirm says no.
+            # The stock kernel must be refused: pacman asks whether to remove linux-ps5, and --noconfirm says no.
             out="$(sudo podman run --rm "$IMAGE:latest" bash -c 'pacman -Sy >/dev/null && pacman -S --noconfirm linux' 2>&1 || true)"
             echo "$out"
             echo "$out" | grep -q 'unresolvable package conflicts detected'
@@ -413,8 +433,7 @@ jobs:
             exit 0
           fi
           if sudo podman run --rm "$IMAGE:latest" test -f /etc/altlinux-release; then
-            # No apt-get to try a stock kernel with (apm only); the refusal is
-            # in tests/kernel-pin-alt-test.sh.
+            # No apt-get to try a stock kernel with (apm only); the refusal is in tests/kernel-pin-alt-test.sh.
             sudo podman run --rm "$IMAGE:latest" bash -ec '
               rpm -q kernel-image-ps5
               [ "$(rpm -q --whatprovides kernel --qf "%{NAME}\n" | sort -u)" = kernel-image-ps5 ]
@@ -422,15 +441,16 @@ jobs:
             exit 0
           fi
           sudo podman run --rm "$IMAGE:latest" rpm -q "kernel-$PLATFORM" "kernel-$PLATFORM-core" "kernel-$PLATFORM-modules" "$PLATFORM-platform"
-          # The stock kernel must be refused. By NEVRA: kernel-ps5-core
-          # provides "kernel-core". --assumeno always fails, so read why.
+          # The stock kernel must be refused. By NEVRA: kernel-ps5-core provides "kernel-core". --assumeno always
+          # fails, so read why.
           out="$(sudo podman run --rm "$IMAGE:latest" bash -c '
             # A mirror that gives under 50 kB/s for 15 s is left for the next one: dnf waits 30 s under 1 kB/s
             # before that, and one slow mirror made this step take minutes.
             fast="--setopt=timeout=15 --setopt=minrate=50000"
+            found="$(dnf -q $fast repoquery --available --latest-limit=1 --qf "%{name}-%{evr}.%{arch} " kernel-core)" ||
+              { echo "dnf repoquery failed"; exit 1; }
             # dnf4 ends each --qf line with a newline, dnf5 does not.
-            nevra="$(dnf -q $fast repoquery --available --latest-limit=1 \
-              --qf "%{name}-%{evr}.%{arch} " kernel-core | tr -s " " "\n" | grep "^kernel-core-" | head -n 1)"
+            nevra="$(echo "$found" | tr -s " " "\n" | grep "^kernel-core-" | head -n 1)"
             if [ -z "$nevra" ]; then echo "no stock kernel-core in the enabled repos"; exit 0; fi
             echo "stock kernel: $nevra"
             dnf $fast --assumeno install "$nevra"' 2>&1 || true)"
@@ -445,8 +465,7 @@ jobs:
           conf=/usr/lib/systemd/system/systemd-homed-firstboot.service.d/10-psboot.conf
           group="$(sudo podman run --rm "$IMAGE:latest" sed -n 's/.*--member-of=\([^ ]*\)$/\1/p' "$conf" 2>/dev/null || true)"
           if [ -z "$group" ]; then echo "no systemd-homed first-user prompt"; exit 0; fi
-          # Boot the image as a container: homed must make a user that
-          # logins see, in the group sudo lets in.
+          # Boot the image as a container: homed must make a user that logins see, in the group sudo lets in.
           cid="$(sudo podman run -d --privileged --systemd=always "$IMAGE:latest" /sbin/init)"
           trap 'sudo podman rm -f "$cid" >/dev/null' EXIT
           sudo podman exec "$cid" bash -ec "
@@ -457,12 +476,11 @@ jobs:
             id -nG psbootci | tr ' ' '\n' | grep -qx $group"
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name != 'pull_request' && steps.build.outputs.skip != 'true'
+        if: env.PUSH == 'true' && steps.build.outputs.skip != 'true'
 
-      # An experiment's psboot_ps5 without kernel_tag builds and checks only.
       - name: Push and sign
         id: push
-        if: github.event_name != 'pull_request' && (!inputs.psboot_ps5 || inputs.kernel_tag)
+        if: env.PUSH == 'true'
         env:
           IMAGE: ${{ steps.build.outputs.image }}
           TAG: ${{ matrix.tag }}
@@ -531,8 +549,9 @@ jobs:
             sudo skopeo copy --retry-times 3 --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:$a"
           done
 
+  # !cancelled(): a superseded run ends cancelled, not failed.
   images-ok:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, variants, bases, image]
     runs-on: ubuntu-26.04
     steps:

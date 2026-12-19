@@ -2,7 +2,8 @@ name: bases
 
 # Base images made here: each `FROM ... AS <name>` stage of bases/<dir>/Containerfile becomes
 # ghcr.io/<owner>/<name>-bootc:<tag> for amd64 and arm64. On main images runs this first, nightly and after a push
-# that changes it, and builds the entries on them after; a pull request's images build makes its base itself.
+# that changes it, and builds the entries on them after; a pull request's images build makes its base itself. Pushed
+# and signed from main only.
 
 on:
   workflow_call:
@@ -30,8 +31,8 @@ jobs:
     if: needs.changes.outputs.run == 'true'
     name: ${{ matrix.dir }}:${{ matrix.tag }} ${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
-    # A build takes 10 to 20 minutes; a hung download should not hold the runner for six hours.
-    timeout-minutes: 60
+    # A build takes 20 to 40 minutes; a hung download should not hold the runner for six hours.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -39,8 +40,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { dir: centos-hyperscale, tag: stream10, arch: amd64 }
-          - { dir: centos-hyperscale, tag: stream10, arch: arm64 }
           - { dir: centos, tag: stream10, arch: amd64 }
           - { dir: centos, tag: stream10, arch: arm64 }
           - { dir: almalinux-kitten, tag: 10-kitten, arch: amd64 }
@@ -71,7 +70,7 @@ jobs:
             fi
           done
       - name: Push
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         run: |
           [ -s "$RUNNER_TEMP/built" ] || exit 0
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -83,7 +82,7 @@ jobs:
 
   manifest:
     needs: build
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     name: ${{ matrix.dir }}:${{ matrix.tag }}
     runs-on: ubuntu-26.04
     permissions:
@@ -94,7 +93,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { dir: centos-hyperscale, tag: stream10 }
           - { dir: centos, tag: stream10 }
           - { dir: almalinux-kitten, tag: 10-kitten }
     steps:
@@ -107,7 +105,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
           for name in $(sed -n 's/^FROM .* AS \([a-z0-9-]*\)$/\1/p' "$DIR/Containerfile"); do
             image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name-bootc"
             # Only a stage this run built for both architectures.
@@ -120,11 +117,14 @@ jobs:
             for t in "$TAG" "$TAG-$(date -u +%Y%m%d)"; do
               sudo podman manifest push --all --digestfile "$RUNNER_TEMP/digest" "localhost/$name" "docker://$image:$t"
             done
-            cosign sign --yes --new-bundle-format=false --use-signing-config=false "$image@$(cat "$RUNNER_TEMP/digest")"
+            # The token per command: cosign login stores it in ~/.docker/config.json.
+            cosign sign --yes --new-bundle-format=false --use-signing-config=false \
+              --registry-username "$GITHUB_ACTOR" --registry-password "$GITHUB_TOKEN" "$image@$(cat "$RUNNER_TEMP/digest")"
           done
 
+  # !cancelled(): a superseded run ends cancelled, not failed.
   bases-ok:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, build, manifest]
     runs-on: ubuntu-26.04
     steps:
