@@ -87,7 +87,13 @@ pub struct Install<'a> {
     pub args: &'a [String],
 }
 
-pub fn mkfs_esp(esp: &str) -> Res {
+/// Makes a FAT file system on `esp`, the ESP of a root on `part`. composefs's boot files go to the ESP bootc takes,
+/// so with that backend `esp` must be the one bootc takes before anything is formatted.
+pub fn mkfs_esp(part: &str, esp: &str, backend: Backend) -> Res {
+    if backend == Backend::Composefs {
+        platform(&["devices", part])?;
+        bootc_takes(part, esp, false)?;
+    }
     log(&format!("making a FAT file system on {esp}, the ESP"));
     run("mkfs.vfat", &["-F", "32", esp])
 }
@@ -111,7 +117,7 @@ pub fn write_tree(tree: &str) -> Res {
 
 pub fn install(i: &Install) -> Res {
     if let Some(esp) = i.esp {
-        mkfs_esp(esp)?;
+        mkfs_esp(i.part, esp, i.backend)?;
     }
     let kept = i.shared_esp.map(shared::before).transpose()?;
     let made = root(i);
@@ -164,7 +170,7 @@ pub fn deploy(i: &Install) -> Res {
     match i.shared_esp {
         Some(esp) => {
             platform(&["devices", i.part, esp])?;
-            only_esp(i.part, esp)?;
+            bootc_takes(i.part, esp, true)?;
         }
         None => platform(&["devices", i.part])?,
     }
@@ -223,18 +229,23 @@ fn esps_in(listed: &str, disk: &str, probe: &dyn Fn(&str) -> Option<String>) -> 
     esps
 }
 
-/// Checks that the ESP bootc takes, the first on the root's disk, is `esp` and the only one there. bootc then never
-/// writes to another system's ESP.
-fn only_esp(part: &str, esp: &str) -> Res {
+/// Checks that the ESP bootc takes, the first on the root's disk, is `esp`, and with `only` that it is the disk's only
+/// one. bootc then never writes to another system's ESP.
+fn bootc_takes(part: &str, esp: &str, only: bool) -> Res {
     let canon = |d: &str| fs::canonicalize(d).map_or_else(|_| d.to_string(), |p| p.to_string_lossy().into_owned());
     let esps: Vec<String> = esps_on(part)?.iter().map(|d| canon(d)).collect();
-    match esps == [canon(esp)] {
+    match takes(&esps, &canon(esp), only) {
         true => Ok(()),
         false => Err(format!(
             "bootc would not take {esp} for the ESP: the ESPs on the disk of {part} are {}; not installing",
             if esps.is_empty() { "none".into() } else { esps.join(", ") }
         )),
     }
+}
+
+/// Whether bootc, which takes the first of `esps`, takes `esp`, and with `only` whether it is the only one.
+fn takes(esps: &[String], esp: &str, only: bool) -> bool {
+    esps.first().is_some_and(|e| e == esp) && (!only || esps.len() == 1)
 }
 
 /// The ESP bootc puts composefs's boot files on: the first on the root's disk that lsblk lists.
@@ -413,6 +424,16 @@ mod tests {
         let blkid = |d: &str| (d == "/dev/sda2").then(|| ESP_TYPE.to_string());
         assert_eq!(esps_in(listed, "/dev/sda", &blkid), ["/dev/sda1", "/dev/sda2", "/dev/sda3"]);
         assert!(esps_in("/dev/sda\n", "/dev/sda", &none).is_empty());
+    }
+
+    #[test]
+    fn taken() {
+        let two = ["/dev/sda1".to_string(), "/dev/sda3".to_string()];
+        assert!(takes(&two, "/dev/sda1", false));
+        assert!(!takes(&two, "/dev/sda3", false));
+        assert!(!takes(&two, "/dev/sda1", true));
+        assert!(takes(&two[..1], "/dev/sda1", true));
+        assert!(!takes(&[], "/dev/sda1", false));
     }
 
     #[test]
