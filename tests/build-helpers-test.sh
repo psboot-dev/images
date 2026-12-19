@@ -1,6 +1,7 @@
 #!/bin/bash
 # build/'s helpers on stand-in trees, no image: empty-run-tmp.sh in a mount namespace of its own, added.sh on a
-# root that a stand-in build changes. systemd-tmpfiles and systemd-sysusers, where there are, make what they wrote.
+# root that a stand-in build changes, family-rpm.sh's mask of the devicetree plugin. systemd-tmpfiles and
+# systemd-sysusers, where there are, make what they wrote.
 # Usage: sudo tests/build-helpers-test.sh
 set -euo pipefail
 # shellcheck source=tests/lib.sh
@@ -104,5 +105,19 @@ var/lib/new/nested 750 0:0
 var/lib/with space 755 0:0
 ../lib/new"
 fi
+
+echo "=== family-rpm.sh's without_devicetree_plugin ==="
+# shellcheck source=build/family-rpm.sh
+. "$ROOT/build/family-rpm.sh"
+DEVICETREE_PLUGIN="$W/dt/etc/kernel/install.d/10-devicetree.install"
+mkdir -p "$W/dt/etc"
+# shellcheck disable=SC2329 # run by without_devicetree_plugin
+masked() { [ "$(readlink "$DEVICETREE_PLUGIN")" = /dev/null ]; }
+check "masks the plugin while the command runs" without_devicetree_plugin masked
+check "takes the mask and the directories it made away" test ! -e "$W/dt/etc/kernel"
+mkdir -p "$(dirname "$DEVICETREE_PLUGIN")"
+echo base > "$DEVICETREE_PLUGIN"
+check "leaves a base's own file of that name" without_devicetree_plugin grep -qx base "$DEVICETREE_PLUGIN"
+check "and keeps it" grep -qx base "$DEVICETREE_PLUGIN"
 
 exit "$fail"

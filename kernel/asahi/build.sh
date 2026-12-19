@@ -9,8 +9,8 @@ ROOT="$(dirname "$KDIR")"
 W="$(mkdir -p "${1:-$ROOT/work/asahi-kernel}" && cd "${1:-$ROOT/work/asahi-kernel}" && pwd)"
 
 read -r LINUX_TAG LINUX_COMMIT < "$HERE/linux.rev"
-# fedora-asahi-7.3.4: the redhat/configs of Fedora Asahi Remix's kernel.
-CONFIG_REF="${CONFIG_REF:-377f45eb19d66cbd74e9e56a6f0aee0294677d9a}"
+# The redhat/configs of Fedora Asahi Remix's kernel.
+read -r CONFIG_TAG CONFIG_REF < "$HERE/config.rev"
 LINUX_REPO="${LINUX_REPO:-https://github.com/AsahiLinux/linux.git}"
 CONFIG_REPO="${CONFIG_REPO:-https://gitlab.com/fedora-asahi/kernel-asahi.git}"
 KERNEL_IMAGE="${KERNEL_IMAGE:-localhost/asahi-kernel}"
@@ -23,12 +23,14 @@ if [ -z "${STAGING:-}" ]; then
     git clone -q --depth 1 --branch "$LINUX_TAG" "$LINUX_REPO" "$W/linux"
     [ "$(git -C "$W/linux" rev-parse HEAD)" = "$LINUX_COMMIT" ] || { echo "$LINUX_REPO $LINUX_TAG is not $LINUX_COMMIT" >&2; exit 1; }
 
-    echo "=== config from kernel-asahi $CONFIG_REF ==="
+    echo "=== config from kernel-asahi $CONFIG_TAG ==="
     rm -rf "$W/configs"
     git init -q "$W/configs"
     git -C "$W/configs" remote add origin "$CONFIG_REPO"
     git -C "$W/configs" sparse-checkout set redhat/configs
-    git -C "$W/configs" fetch -q --depth 1 --filter=blob:none origin "$CONFIG_REF"
+    git -C "$W/configs" fetch -q --depth 1 --filter=blob:none origin "refs/tags/$CONFIG_TAG"
+    [ "$(git -C "$W/configs" rev-parse 'FETCH_HEAD^{commit}')" = "$CONFIG_REF" ] ||
+        { echo "$CONFIG_REPO $CONFIG_TAG is not $CONFIG_REF" >&2; exit 1; }
     git -C "$W/configs" -c advice.detachedHead=false checkout -q FETCH_HEAD
     (cd "$W/configs/redhat/configs" && RHJOBS="$(nproc)" ARCH_MACH=aarch64-16k bash build_configs.sh kernel fedora)
     cp "$W/configs/redhat/configs/kernel-aarch64-16k-fedora.config" "$W/linux/.config"
