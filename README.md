@@ -37,7 +37,9 @@ An installed system moves to another image or release with
 An image whose inputs (its base's and kernel image's digests, `Containerfile`, `build/` with the psboot-ps5 and
 psboot-asahi pins, the images workflow, the ps5 images' runtime, and the ISO week, for the packages the build installs
 from the distribution's repositories) are those in the `dev.psboot.images.inputs` label of the signed image it would
-replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds nothing new.
+replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds nothing new. The runtime is
+built again when upstream pushes a new `rust` or `fedora-minimal` image under the tag in
+[`runtime/Containerfile`](runtime/Containerfile), and every ps5 image with it.
 
 CI signs every pushed digest with cosign (keyless; the `.sig` tag format, the one containers/image
 reads). The images carry no policy that checks it.
