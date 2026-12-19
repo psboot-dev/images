@@ -119,7 +119,7 @@ if [ -L /root ] && [ ! -e /root ]; then
     mkdir -p "$(readlink -f /root)"
     made_roothome="$(readlink -f /root)"
 fi
-# BlueBuild's bases lack ostree. bootc's own module mounts a composefs backend's root; it is opt-in.
+# bootc's own module mounts a composefs backend's root; it is opt-in.
 bootc_module=
 [ -d /usr/lib/dracut/modules.d/51bootc ] && bootc_module="--add bootc"
 # shellcheck disable=SC2086 # empty or two words
