@@ -91,7 +91,7 @@ jobs:
             # shellcheck disable=SC2046 # one path per word
             sources="$(hash $(find kernel/asahi -type f | sort))"
             # shellcheck disable=SC2046 # one path per word
-            inputs="$(hash $(find kernel/asahi kernel/rpm.sh kernel/deb.sh kernel/package.sh kernel/kernel-asahi.spec kernel/Containerfile -type f | sort))"
+            inputs="$(hash $(find kernel/asahi kernel/deb.sh kernel/package.sh kernel/Containerfile -type f | sort))"
             printf '%s\n' "image=ghcr.io/$owner/asahi-kernel" "tag_ref=$ref" "sources=$sources" "inputs=$inputs" \
               "release=$GITHUB_RUN_NUMBER" build=kernel/asahi/build.sh work=work/asahi-kernel \
               staging=work/asahi-kernel/staging arch=arm64 >> "$GITHUB_OUTPUT"
@@ -119,7 +119,7 @@ jobs:
           echo "patches_ref=$patches_ref" >> "$GITHUB_OUTPUT"
           # What makes the source there; psboot's own build.sh and psboot.config are not the OS kernel's.
           upstream="$(find "$k/source.sh" "$k"/*.rev "$k/patches" -type f | sort)"
-          files="$(find kernel -type f | grep -v -e '^kernel/asahi/' -e '^kernel/kernel-asahi.spec$' | sort)"
+          files="$(find kernel -type f | grep -v '^kernel/asahi/' | sort)"
           files+=$'\n'"$upstream"
           sources="$(find kernel/bootc.config kernel/build.sh -type f | sort)"$'\n'"$upstream"
           if [ "$FLAVOR" = ogc ]; then

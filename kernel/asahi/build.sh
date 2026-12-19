@@ -1,5 +1,5 @@
 #!/bin/bash
-# The Apple Silicon kernel as RPMs and a .deb in an OCI image: Asahi's kernel with Fedora Asahi Remix's 16K config.
+# The Apple Silicon kernel as a .deb in an OCI image: Asahi's kernel with Fedora Asahi Remix's 16K config.
 # Runs on arm64. STAGING=<dir>: package that compiled tree instead of compiling.
 set -euo pipefail
 
@@ -48,15 +48,8 @@ if [ -z "${STAGING:-}" ]; then
 fi
 
 KVER="$(ls "$STAGING/usr/lib/modules")"
-echo "=== rpms $KVER ==="
+echo "=== deb $KVER ==="
 rm -rf "$W/image"
-mkdir -p "$W/image/rpm"
-"$PODMAN" run --rm \
-    -e RPM_RELEASE="${RPM_RELEASE:-0.local}" -e SPEC=kernel-asahi.spec -e TARGET=aarch64 \
-    -v "$KDIR:/src:ro" -v "$STAGING:/rootfs:ro" -v "$W/image/rpm:/out" \
-    "$FEDORA_IMAGE" bash -c 'dnf -y -q install rpm-build >/dev/null && bash /src/rpm.sh /rootfs /out'
-
-echo "=== deb ==="
 mkdir -p "$W/image/deb"
 "$PODMAN" run --rm \
     -e PLATFORM=asahi -e RELEASE="${RPM_RELEASE:-0.local}" \
