@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "build/ps5/psboot-ps5.rev", "build/asahi/psboot-asahi.rev", "build/family-alt.sh", "build/added.sh", "build/empty-run-tmp.sh", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "build/ps5/psboot-ps5.rev", "build/asahi/psboot-asahi.rev", "build/family-rpm.sh", "build/family-pacman.sh", "build/family-deb.sh", "build/family-alt.sh", "build/added.sh", "build/empty-run-tmp.sh", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
 
@@ -21,7 +21,7 @@ jobs:
     permissions:
       pull-requests: read
     with:
-      paths: kernel/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|build/family-alt.sh|build/added.sh|build/empty-run-tmp.sh|tests/*|.github/workflows/tests.yml
+      paths: kernel/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|build/family-rpm.sh|build/family-pacman.sh|build/family-deb.sh|build/family-alt.sh|build/added.sh|build/empty-run-tmp.sh|tests/*|.github/workflows/tests.yml
 
   kernel-pin:
     needs: changes
@@ -102,8 +102,9 @@ jobs:
             { echo "::error::no psboot-install-aarch64 in ghcr.io/$owner/psboot:${psboot::12}: psboot's CI publishes it for its main's commits"; exit 1; }
           echo "psboot-asahi $rev, psboot $psboot"
 
+  # !cancelled(): a superseded run ends cancelled, not failed.
   tests-ok:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [changes, kernel-pin, build-helpers, crates, pins]
     runs-on: ubuntu-26.04
     steps:

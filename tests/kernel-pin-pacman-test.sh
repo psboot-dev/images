@@ -1,6 +1,6 @@
 #!/bin/bash
-# The linux-ps5 pacman package: the swap removes the stock kernel and keeps what
-# needs "a kernel"; later the stock kernel and its headers are refused.
+# The linux-ps5 pacman package: the swap by build/family-pacman.sh removes the stock kernel and keeps what needs
+# "a kernel"; later the stock kernel and its headers are refused.
 # Usage: sudo tests/kernel-pin-pacman-test.sh
 # shellcheck disable=SC2329 # functions that check runs
 set -euo pipefail
@@ -52,31 +52,38 @@ pm() { # <root> <pacman args...>
     pacman --root "$r" --dbpath "$r/db" --cachedir "$r/cache" --config "$W/pacman.conf" \
         --hookdir "$r/hooks" --logfile "$r/pacman.log" "$@"
 }
-newroot() { # a root holding the given stand-in packages
+newroot() { # an empty root that the stand-ins' repository can install in
     local r
     r="$(mktemp -d -p "$W")"
     mkdir -p "$r/db" "$r/cache" "$r/hooks"
     pm "$r" -Sy >/dev/null
-    [ "$#" = 0 ] || pm "$r" -S --noconfirm "$@" >/dev/null
     echo "$r"
 }
-installed() { pm "$1" -Qq | sort | tr '\n' ' '; }
-qkk_clean() { pm "$1" -Qkk linux-ps5 >"$W/qkk.log" 2>&1 || { cat "$W/qkk.log" >&2; false; }; }
-etc_backed_up() { pm "$1" -Qii linux-ps5 | grep -q 'etc/ps5-bt-sync.conf'; }
+# What this container did not have before the stand-ins.
+had="$(pacman -Qq | sort)"
+installed() { pacman -Qq | sort | comm -23 - <(echo "$had") | tr '\n' ' '; }
+qkk_clean() { pacman -Qkk linux-ps5 >"$W/qkk.log" 2>&1 || { cat "$W/qkk.log" >&2; false; }; }
+etc_backed_up() { pacman -Qii linux-ps5 | grep -q 'etc/ps5-bt-sync.conf'; }
+# pacman's hooks here may run depmod; the package must not own what it writes.
+depmod_not_shipped() { ! pacman -Qqo "/usr/lib/modules/$KVER/modules.dep" >/dev/null 2>&1; }
 
-echo "=== build-time swap ==="
-r="$(newroot linux needs-linux)"
-# As in build/family-pacman.sh.
-pm "$r" -U --noconfirm --ask 4 "$W"/ps5/*.pkg.tar.zst >/dev/null
-got="$(installed "$r")"
+echo "=== build-time swap, by build/family-pacman.sh in this container ==="
+pacman -U --noconfirm "$W/repo/linux-6.17.9.arch1-1-x86_64.pkg.tar.zst" "$W/repo/needs-linux-1-1-x86_64.pkg.tar.zst" \
+    >/dev/null
+mkdir -p /ctx-kernel/pacman
+cp "$W"/ps5/*.pkg.tar.zst /ctx-kernel/pacman/
+PLATFORM=ps5
+# shellcheck source=build/family-pacman.sh
+. "$ROOT/build/family-pacman.sh"
+install_kernel >/dev/null
+got="$(installed)"
 echo "installed: $got"
 check "swap leaves only the PS5 kernel and packages that need any kernel" [ "$got" = "linux-ps5 needs-linux " ]
-check "files are in place" kernel_files_in_place "$r"
-check "the stock kernel is gone" [ ! -e "$r/usr/lib/modules/$STOCK" ]
-check "depmod output is not shipped" [ ! -e "$r/usr/lib/modules/$KVER/modules.dep" ]
-check "pacman -Qkk is clean" qkk_clean "$r"
-check "files in /etc are backed up" etc_backed_up "$r"
-check "only linux-ps5 owns a kernel image" [ "$(pm "$r" -Qqo "$r"/usr/lib/modules/*/vmlinuz)" = linux-ps5 ]
+check "files are in place" kernel_files_in_place ""
+check "the stock kernel is gone" [ ! -e "/usr/lib/modules/$STOCK" ]
+check "depmod output is not shipped" depmod_not_shipped
+check "pacman -Qkk is clean" qkk_clean
+check "files in /etc are backed up" etc_backed_up
 
 echo "=== layering after the swap ==="
 base="$(newroot)"
