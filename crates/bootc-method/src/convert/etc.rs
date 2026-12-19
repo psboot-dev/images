@@ -4,7 +4,7 @@ use crate::sys::{Res, log, out};
 use std::fs::{self, File};
 use std::io;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,19 +12,30 @@ use std::process::Command;
 /// are in the new deployment ([`carry_etc_once`]).
 pub(super) const ETC_CARRIED: &str = ".convert-etc-carried";
 
-/// What changed in old, a deployment's /etc, against base, its /usr/etc:
-/// what to copy and what to delete, relative to both.
-fn etc_changes(old: &Path, base: &Path) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
-    let (mut copy, mut delete) = (vec![], vec![]);
-    let mut dirs = vec![PathBuf::new()];
-    while let Some(rel) = dirs.pop() {
+/// What changed in old, a deployment's /etc, against base, its /usr/etc, relative to both.
+struct Changes {
+    copy: Vec<PathBuf>,
+    delete: Vec<PathBuf>,
+    /// Directories on both sides whose mode or owner changed.
+    dirs: Vec<PathBuf>,
+}
+
+fn etc_changes(old: &Path, base: &Path) -> io::Result<Changes> {
+    let (mut copy, mut delete, mut dirs) = (vec![], vec![], vec![]);
+    let mut walk = vec![PathBuf::new()];
+    while let Some(rel) = walk.pop() {
         let mut names: Vec<_> = fs::read_dir(old.join(&rel))?.flatten().map(|e| e.file_name()).collect();
         names.sort();
         for n in names {
             let r = rel.join(&n);
             let om = fs::symlink_metadata(old.join(&r))?;
             match fs::symlink_metadata(base.join(&r)) {
-                Ok(bm) if om.is_dir() && bm.is_dir() => dirs.push(r),
+                Ok(bm) if om.is_dir() && bm.is_dir() => {
+                    if mode_owner(&om) != mode_owner(&bm) {
+                        dirs.push(r.clone());
+                    }
+                    walk.push(r)
+                }
                 Ok(bm) if same(&old.join(&r), &om, &base.join(&r), &bm) => {}
                 _ => copy.push(r),
             }
@@ -37,11 +48,16 @@ fn etc_changes(old: &Path, base: &Path) -> io::Result<(Vec<PathBuf>, Vec<PathBuf
         }
     }
     delete.sort();
-    Ok((copy, delete))
+    dirs.sort();
+    Ok(Changes { copy, delete, dirs })
+}
+
+fn mode_owner(m: &fs::Metadata) -> (u32, u32, u32) {
+    (m.mode(), m.uid(), m.gid())
 }
 
 fn same(a: &Path, am: &fs::Metadata, b: &Path, bm: &fs::Metadata) -> bool {
-    if (am.mode(), am.uid(), am.gid()) != (bm.mode(), bm.uid(), bm.gid()) {
+    if mode_owner(am) != mode_owner(bm) {
         return false;
     }
     if am.is_symlink() {
@@ -53,8 +69,14 @@ fn same(a: &Path, am: &fs::Metadata, b: &Path, bm: &fs::Metadata) -> bool {
 /// Applies to new, the new deployment's /etc, the changes that old, the old deployment's /etc, has against base, its
 /// /usr/etc.
 fn carry_etc(old: &Path, base: &Path, new: &Path) -> Res {
-    let (copy, delete) = etc_changes(old, base).map_err(|e| format!("/etc changes: {e}"))?;
-    log(&format!("/etc: {} changed or added, {} deleted", copy.len(), delete.len()));
+    let Changes { copy, delete, dirs } = etc_changes(old, base).map_err(|e| format!("/etc changes: {e}"))?;
+    log(&format!(
+        "/etc: {} changed or added, {} deleted, {} directories with another mode or owner",
+        copy.len(),
+        delete.len(),
+        dirs.len()
+    ));
+    log("/etc: SELinux labels are not compared: what is not copied has the new image's");
     let rm = |p: &Path| match fs::symlink_metadata(p) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(p).map_err(err(p)),
         Ok(_) => fs::remove_file(p).map_err(err(p)),
@@ -87,6 +109,17 @@ fn carry_etc(old: &Path, base: &Path, new: &Path) -> Res {
         if !o.status.success() {
             return Err(format!("copying /etc changes failed ({})", o.status));
         }
+    }
+    // chmod and chown, as cp would copy the directory's files too.
+    for r in &dirs {
+        let (o, n) = (old.join(r), new.join(r));
+        if !fs::symlink_metadata(&n).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        out(&format!("  mode and owner: /etc/{}", r.display()));
+        let m = fs::symlink_metadata(&o).map_err(err(&o))?;
+        std::os::unix::fs::chown(&n, Some(m.uid()), Some(m.gid())).map_err(err(&n))?;
+        fs::set_permissions(&n, fs::Permissions::from_mode(m.mode() & 0o7777)).map_err(err(&n))?;
     }
     Ok(())
 }
@@ -129,7 +162,9 @@ mod tests {
         fs::write(old.join("newdir/f"), "").unwrap();
         fs::write(base.join("a/b/gone"), "").unwrap();
         fs::create_dir(base.join("gonedir")).unwrap();
-        let (copy, delete) = etc_changes(&old, &base).unwrap();
+        fs::set_permissions(old.join("a"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(base.join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+        let Changes { copy, delete, dirs } = etc_changes(&old, &base).unwrap();
         let s = |v: Vec<PathBuf>| {
             let mut v: Vec<String> = v.into_iter().map(|p| p.display().to_string()).collect();
             v.sort();
@@ -137,6 +172,7 @@ mod tests {
         };
         assert_eq!(s(copy), ["a/added", "changed", "newdir"]);
         assert_eq!(s(delete), ["a/b/gone", "gonedir"]);
+        assert_eq!(s(dirs), ["a"]);
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -151,6 +187,24 @@ mod tests {
         fs::write(old.join("-n"), "kept").unwrap();
         carry_etc(&old, &base, &new).unwrap();
         assert_eq!(fs::read_to_string(new.join("-n")).unwrap(), "kept");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn etc_directory_mode() {
+        let d = std::env::temp_dir().join(format!("ps5-convert-etc-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let (old, base, new) = (d.join("old/etc"), d.join("old/usr/etc"), d.join("new/etc"));
+        for (etc, mode) in [(&old, 0o700), (&base, 0o755), (&new, 0o755)] {
+            fs::create_dir_all(etc.join("ssl")).unwrap();
+            fs::write(etc.join("ssl/cert"), "").unwrap();
+            fs::set_permissions(etc.join("ssl"), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        fs::write(new.join("ssl/new-cert"), "").unwrap();
+        carry_etc(&old, &base, &new).unwrap();
+        assert_eq!(fs::metadata(new.join("ssl")).unwrap().mode() & 0o7777, 0o700);
+        // Only the directory: what the new image has in it stays.
+        assert!(new.join("ssl/new-cert").is_file());
         fs::remove_dir_all(&d).unwrap();
     }
 
