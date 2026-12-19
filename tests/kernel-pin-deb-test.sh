@@ -1,5 +1,5 @@
 #!/bin/bash
-# The linux-ps5 .deb with apt, offline, against stand-ins for the stock kernel.
+# The linux-ps5 .deb with apt, offline, against stand-ins for the stock kernel, swapped in by build/family-deb.sh.
 # Usage: sudo tests/kernel-pin-deb-test.sh
 # shellcheck disable=SC2329 # functions that check runs
 set -euo pipefail
@@ -63,10 +63,17 @@ asahi_fields() {
 }
 check "linux-asahi is for arm64 and conflicts with Debian's arm64 kernels" asahi_fields
 
-echo "=== build-time swap ==="
+echo "=== build-time swap, by build/family-deb.sh ==="
 apt-get -qq install -y linux-image-ia-x64v1 linux-modules-gpu needs-linux-image >/dev/null
-# As in build/family-deb.sh.
-apt-get -qq install -y "$W"/ps5/linux-ps5_*.deb >/dev/null
+mkdir -p /ctx-kernel/deb
+cp "$W"/ps5/linux-ps5_*.deb /ctx-kernel/deb/
+PLATFORM=ps5
+# shellcheck source=build/family-deb.sh
+. "$ROOT/build/family-deb.sh"
+# build.sh's; not what this tests.
+keep_dracut_drivers_we_have() { :; }
+start_apparmor() { :; }
+install_kernel >/dev/null
 got="$(fakes)"
 echo "installed: $got"
 check "swap leaves only the PS5 kernel and packages that need any kernel" [ "$got" = "linux-ps5 needs-linux-image " ]

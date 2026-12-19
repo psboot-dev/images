@@ -1,6 +1,6 @@
 #!/bin/bash
-# The kernel-ps5 RPMs with dnf: the swap drops the stock kernel and its kmods,
-# keeps what needs "a kernel", and later refuses anything that needs the stock one.
+# The kernel-ps5 RPMs with dnf: the swap by build/family-rpm.sh drops the stock kernel and its kmods, keeps what needs
+# "a kernel", and later refuses anything that needs the stock one.
 # Usage: sudo tests/kernel-pin-test.sh
 # shellcheck disable=SC2329 # functions that check runs
 set -euo pipefail
@@ -44,22 +44,29 @@ newroot() { # a root holding the given stand-in packages
     rpm --root "$r" -i --nodigest --nosignature "$@" >/dev/null
     echo "$r"
 }
-installed() { rpm --root "$1" -qa --qf '%{NAME}\n' | sort | tr '\n' ' '; }
+# What this container did not have before the stand-ins.
+had="$(rpm -qa --qf '%{NAME}\n' | sort)"
+installed() { rpm -qa --qf '%{NAME}\n' | sort | comm -23 - <(echo "$had") | tr '\n' ' '; }
 
-echo "=== build-time swap ==="
+echo "=== build-time swap, by build/family-rpm.sh in this container ==="
 cd "$W/repo/x86_64"
-r="$(newroot kernel-6*.rpm kernel-core-*.rpm kernel-modules-6*.rpm kernel-modules-core-*.rpm \
-    kmod-v4l2loopback-*.rpm needs-kernel-1*.rpm needs-kernel-modules-*.rpm)"
+rpm -i --nodigest --nosignature kernel-6*.rpm kernel-core-*.rpm kernel-modules-6*.rpm kernel-modules-core-*.rpm \
+    kmod-v4l2loopback-*.rpm needs-kernel-1*.rpm needs-kernel-modules-*.rpm >/dev/null
 cd /
-"${DNF[@]}" --installroot "$r" --disablerepo='*' install --allowerasing "$W"/ps5/*.rpm >/dev/null
-got="$(installed "$r")"
+mkdir -p /ctx-kernel/rpm
+cp "$W"/ps5/*.rpm /ctx-kernel/rpm/
+PLATFORM=ps5
+# shellcheck source=build/family-rpm.sh
+. "$ROOT/build/family-rpm.sh"
+install_kernel >/dev/null
+got="$(installed)"
 echo "installed: $got"
 check "swap leaves only the PS5 kernel and packages that need any kernel" \
     [ "$got" = "kernel-ps5 kernel-ps5-core kernel-ps5-modules needs-kernel needs-kernel-modules ps5-platform " ]
-check "files are in place" kernel_files_in_place "$r"
-check "depmod output is not shipped" [ ! -e "$r/usr/lib/modules/$KVER/modules.dep" ]
-check "rpm -V is clean" rpm --root "$r" -V kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
-check "ps5-platform is protected" grep -qx ps5-platform "$r/etc/dnf/protected.d/ps5-platform.conf"
+check "files are in place" kernel_files_in_place ""
+check "depmod output is not shipped" [ ! -e "/usr/lib/modules/$KVER/modules.dep" ]
+check "rpm -V is clean" rpm -V kernel-ps5 kernel-ps5-core kernel-ps5-modules ps5-platform
+check "ps5-platform is protected" grep -qx ps5-platform /etc/dnf/protected.d/ps5-platform.conf
 
 echo "=== layering after the swap ==="
 base="$(newroot "$W"/ps5/*.rpm)"
