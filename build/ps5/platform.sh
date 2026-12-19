@@ -64,6 +64,10 @@ platform_setup() {
     cp -RP /ctx/ps5/fetched/psboot-ps5/. /
     cp -RP /ctx/ps5/rootfs/. /
     install -D -m 0644 /ctx/ps5/fetched/runtime /usr/lib/ps5-install/runtime
+    # Universal Blue's media automount would only find the M.2 root, and fails on an empty fstab.
+    if [ -f /usr/lib/systemd/system/ublue-os-media-automount.service ]; then
+        systemctl disable ublue-os-media-automount.service
+    fi
     for c in mount umount; do
         command -v "$c" >/dev/null || { echo "ps5-install needs $c" >&2; exit 1; }
     done
