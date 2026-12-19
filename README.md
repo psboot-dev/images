@@ -26,12 +26,18 @@ Atomic Desktops SIG's [Fedora Remix](https://forge.fedoraproject.org/atomic-desk
 COSMIC for `fedora-silverblue`, `fedora-kinoite` and `fedora-cosmic`) are built for the two newest Fedora releases as
 `:<release>`, the newest also as `:latest`.
 Bases nobody publishes are made here: each stage of a [`bases/`](bases) Containerfile becomes
-`ghcr.io/<owner>/<name>-bootc:<tag>` for amd64 and arm64, bootable on its own too.
+`ghcr.io/<owner>/<name>-bootc:<tag>` for amd64 and arm64, bootable on its own too; an entry names one without
+`ghcr.io/<owner>/` (`centos-gnome-bootc:stream10`).
 `centos-hyperscale-bootc:stream10` is CentOS Stream 10 with the CentOS Hyperscale SIG's repositories,
 spin release and kernel; `centos-hyperscale-gnome-bootc` and `centos-hyperscale-kde-bootc` add the spin's GNOME or KDE
 (KDE from EPEL), and `centos-gnome-bootc` and `centos-kde-bootc` the same desktops on plain CentOS Stream 10.
 An installed system moves to another image or release with
 `sudo bootc switch ghcr.io/<owner>/<platform>-<name>:<tag>`.
+
+An image whose inputs (its base's and kernel image's digests, `Containerfile`, `build/` with the psboot-ps5 and
+psboot-asahi pins, the images workflow, the ps5 images' runtime, and the ISO week, for the packages the build installs
+from the distribution's repositories) are those in the `dev.psboot.images.inputs` label of the signed image it would
+replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds nothing new.
 
 CI signs every pushed digest with cosign (keyless; the `.sig` tag format, the one containers/image
 reads). The images carry no policy that checks it.
@@ -72,7 +78,7 @@ the display manager, on Arch, Debian and ALT's Onyx.
 |---|---|
 | `ps5-kernel` | [`kernel/build.sh`](kernel/build.sh): the PS5 kernel source of psboot-ps5 at [`build/ps5/psboot-ps5.rev`](build/ps5/psboot-ps5.rev) (its `kernel/source.sh`: Linux stable and ps5-linux-patches at the pins in its `kernel/*.rev`, with its `kernel/patches`) and [`kernel/bootc.config`](kernel/bootc.config), compiled with ps5-linux-image's kernel-builder at its `kernel/ps5-linux-image.rev` |
 | `ps5-kernel-ogc` | the same merged into the OGC tag of the Bazzite base's kernel ([`kernel/ogc/`](kernel/ogc)), for the entries with `"kernel": "ogc"` |
-| `asahi-kernel` | [`kernel/asahi/build.sh`](kernel/asahi/build.sh): Asahi's Linux at [`kernel/asahi/linux.rev`](kernel/asahi/linux.rev), Fedora Asahi Remix's config at `CONFIG_REF` in that script, with [`kernel/asahi/asahi.config`](kernel/asahi/asahi.config) |
+| `asahi-kernel` | [`kernel/asahi/build.sh`](kernel/asahi/build.sh): Asahi's Linux at [`kernel/asahi/linux.rev`](kernel/asahi/linux.rev), Fedora Asahi Remix's config at [`kernel/asahi/config.rev`](kernel/asahi/config.rev), with [`kernel/asahi/asahi.config`](kernel/asahi/asahi.config) |
 
 Each kernel `.rev` file is a tag and its commit (ps5-linux-image's a commit only); the build fails when the tag
 has moved. These pins are bumped by hand, the PS5's in psboot-ps5. The ps5 kernel image also carries
@@ -113,63 +119,25 @@ psboot-ps5's payload reads the `ps5` list, and `ps5-install` installs the image 
 
 ## CI
 
-- [`kernel`](.github/workflows/kernel.yml): daily, on pushes to main that touch the build, by hand.
-  Builds `ps5-kernel`, `ps5-kernel-ogc` and `asahi-kernel` (on arm64), compiling only when their sources
-  changed; the daily run picks up a new Bazzite kernel. Tags `<ref>-<hash>`, the kernel version and
-  `latest` (main only). By hand: `patches_ref` (another ps5-linux-patches ref), `force`, `platform`, and
-  `tag` for an experiment, pushed only as `:<tag>`; with `images`, it then starts the images workflow on
-  that kernel.
-- [`images`](.github/workflows/images.yml): after each successful kernel run on main, on pull requests
-  (build and check, no push), by hand. Builds the images, checks the kernel pin and the first-user prompt,
-  pushes and signs. An image whose inputs (its base's and kernel image's digests, `Containerfile`, `build/` with
-  the psboot-ps5 and psboot-asahi pins, this workflow, the ps5 images' runtime, and the ISO week, for the packages
-  the build installs from the distribution's repositories) are those in the `dev.psboot.images.inputs` label of
-  the signed image it would replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds
-  nothing new; by hand, `force` builds it anyway. After the daily kernel run it builds every image; after a push, and on a pull request,
-  only the images its files reach: `build/<platform>/` that platform's, `build/family-<family>.sh` that
-  family's, a new or changed `images.json` entry that entry, a `bases/<dir>/` the images on its bases,
-  anything else shared (`Containerfile`,
-  `build/build.sh`, this workflow) all of them. A push's files are those since kernel's last successful
-  push or daily run on main, and it also builds the images on each kernel the run pushed. The others keep
-  their tags until the daily run.
-  By hand, `only` builds some (names or `<platform>-<name>`s, each with an optional `:<base's tag>`),
-  `kernel_tag` builds on `<platform>-kernel(-ogc):<kernel_tag>` and pushes only
-  `:<base's tag>-<kernel_tag>` (`:<kernel_tag>` for `latest`), and `psboot_ps5` builds the
-  `ps5` images with another `psboot-ps5`'s `rootfs.tar`, pushed only with `kernel_tag`.
-- [`bases`](.github/workflows/bases.yml): run by images on main before its images, after the nightly kernel
-  run and after a push that changes [`bases/`](bases); on pull requests (build only, where they change `bases/`;
-  `bases-ok` is their check), by hand. Builds each base
-  for amd64 and arm64, pushes `:<tag>-<arch>`, then the `:<tag>` and `:<tag>-<YYYYMMDD>` manifest, signed.
-  images builds on a base from `bases/` itself on a pull request that changes it, and until it is on ghcr.io.
-- [`catalog`](.github/workflows/catalog.yml): on changes to `.github/images.json` or `web/index.html`,
-  after the boot and images workflows on main, by hand. Publishes the catalog and its page.
-- [`boot`](.github/workflows/boot.yml): after the kernel workflow on main, on pull requests. Builds
-  `psboot-install-runtime` from [`runtime/`](runtime) and [`crates/bootc-method`](crates/bootc-method),
-  for amd64 and on an arm64 runner for arm64 (`:<key>-amd64`, `:<key>-arm64`), then their index (`:<key>`,
-  `:latest`, `:src-<hash>`), and installs through it with the `ps5-install` of `ghcr.io/<owner>/psboot-ps5:test-<commit>` at the pinned commit
-  ([`tests/bootc-test.sh`](tests/bootc-test.sh): ostree, composefs, converting); on an arm64 runner
-  `psboot-install` (psboot's `psboot-install-aarch64` at the commit psboot-asahi's `psboot.rev` pins, with
-  psboot-asahi's `install.conf`, psboot-asahi at the commit in
-  [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)) installs `asahi-almalinux-base:10` through the
-  arm64 runtime in the free space of a loop disk standing in for a Mac's, and removes it again
-  ([`tests/asahi-install-test.sh`](tests/asahi-install-test.sh)).
-- [`tests`](.github/workflows/tests.yml): on pull requests and pushes to main. The kernel pin per
-  package family, `cargo test`, that `build/ps5/psboot-ps5.rev`
-  pins a commit whose `psboot-ps5` on ghcr.io is still the manifest digest on the file's second line, with its
-  `test-<commit>` there too, and that `build/asahi/psboot-asahi.rev` pins a commit with `psboot-asahi` on ghcr.io
-  (by the digest on its second line) whose `psboot.rev` names a `psboot` there with `psboot-install-aarch64`.
-- [`bump`](.github/workflows/bump.yml): daily, by hand. The `psboot-ps5-bump` pull request moves
-  `build/ps5/psboot-ps5.rev` to psboot-ps5's newest main commit that has `psboot-ps5` on ghcr.io, with that
-  artifact's manifest digest on the second line, and starts
-  tests and boot on its branch; the `psboot-asahi-bump` pull request moves
-  [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev) to psboot-asahi's newest `psboot-asahi` (and digest) when its
-  m1n1 or U-Boot changed, and starts tests on its branch; the `psboot-bump` pull request moves
-  [`build/psboot.copr`](build/psboot.copr) to the newest psboot release that its COPR built on every
-  chroot, and starts tests on its branch.
-- [`ublue`](.github/workflows/ublue.yml): on pull requests touching [`ublue/`](ublue), by hand. Builds
-  ublue-os/main at `ublue/main.rev` for arm64 with `ublue/*.patch`; pushes nothing.
-- [`changes`](.github/workflows/changes.yml): called by the others; on a pull request, skips their jobs
-  when no file they build from changed.
+The details are in each workflow. The tags that installed systems follow are pushed and signed from main only.
+
+- [`kernel`](.github/workflows/kernel.yml): the kernel images; daily, on pushes to main that touch the build, by hand.
+- [`images`](.github/workflows/images.yml): builds, checks, pushes and signs the images; after each kernel run on
+  main, on pull requests (no push), by hand.
+- [`bases`](.github/workflows/bases.yml): the bases made here; run by images on main, on pull requests (no push), by
+  hand.
+- [`boot`](.github/workflows/boot.yml): `psboot-install-runtime` and the installs through it; after kernel on main,
+  on pull requests, by hand.
+- [`catalog`](.github/workflows/catalog.yml): the catalog and its page; after boot and images on main, on changes to
+  their files, by hand.
+- [`tests`](.github/workflows/tests.yml): the kernel pin per package family, the build helpers, `cargo test` and the
+  pins; on pull requests and pushes to main.
+- [`bump`](.github/workflows/bump.yml): the pull requests that move the psboot-ps5, psboot-asahi and psboot pins;
+  daily, by hand.
+- [`ublue`](.github/workflows/ublue.yml): ublue-os/main for arm64 with [`ublue/`](ublue)'s patches, pushing nothing;
+  on pull requests that touch it, by hand.
+- [`changes`](.github/workflows/changes.yml): called by the others; on a pull request, skips their jobs when no file
+  they build from changed.
 
 ## Build locally
 
@@ -225,10 +193,12 @@ How these behave at boot (boot counting, reboots, the menu, `cmdline.txt`) is in
 Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) is made, and converted in place, by
 `ghcr.io/<owner>/psboot-install-runtime`: [`runtime/`](runtime) with this repository's method
 ([`crates/bootc-method`](crates/bootc-method)), which psboot-ps5's `ps5-install` runs by the method contract (3, at
-`/usr/libexec/psboot-install/method`) in psboot-ps5's README; the method knows bootc, `ps5-install` the PS5's drives. The method installs from the registry
-or, given `--source oci:DIR`, from an OCI image layout with that one image (`skopeo copy --preserve-digests
-docker://<image>@<digest> oci:DIR`, by the digest the catalog names), fetching nothing. An installed root follows
-the image and tag it was installed from, from either, and has no user yet: the first-user setup above asks. An image names its runtime in
+`/usr/libexec/psboot-install/method`) in psboot's
+[`docs/contracts.md`](https://github.com/psboot-dev/psboot/blob/main/docs/contracts.md); the method knows bootc,
+`ps5-install` the PS5's drives. The method installs from the registry or, given `--source oci:DIR`, from an OCI image
+layout with that one image (`skopeo copy --preserve-digests docker://<image>@<digest> oci:DIR`, by the digest the
+catalog names), fetching nothing. An installed root follows the image and tag it was installed from, from either, and
+has no user yet: the first-user setup above asks. An image names its runtime in
 `/usr/lib/ps5-install/runtime`. Installing, the M.2 SSD and the payload are in
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5).
 
@@ -240,8 +210,8 @@ The `asahi` images are built for arm64, for Macs that boot
 [psboot-asahi](https://github.com/psboot-dev/psboot-asahi): psboot kexecs the image's kernel. Where the base's
 distribution builds an Apple Silicon kernel, the image takes that `kernel-16k` in place of the base's kernel
 (`"kernel"` in `.github/images.json`): `fedora-asahi`, Fedora Asahi Remix's `@asahi/kernel` copr
-(`/etc/yum.repos.d/fedora-asahi-copr.repo`, with the remix's `asahi-platform-metapackage`), and `hyperscale`, the CentOS Hyperscale SIG's
-`@centoshyperscale/asahi` copr (`/etc/yum.repos.d/hyperscale-asahi-copr.repo`), both kept enabled for those
+(`/etc/yum.repos.d/fedora-asahi-copr.repo`, with the remix's `asahi-platform-metapackage`), and `hyperscale`, the
+CentOS Hyperscale SIG's `@centoshyperscale/asahi` copr (`/etc/yum.repos.d/hyperscale-asahi-copr.repo`), both kept enabled for those
 packages only. The others (Debian) take `ghcr.io/<owner>/asahi-kernel`'s: a `linux-asahi` .deb, and
 `kernel-asahi*` and `asahi-platform` RPMs, which an rpm image without `"kernel"` takes. The layer
 ([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
@@ -264,8 +234,8 @@ reboot. The rpm images install `psboot` (`psbootctl` and its units, enabled) fro
 `psboot-images`, whose `psboot.efi` is not the Mac's.
 
 psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
-list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but with no ESP of its own: on bootc's ostree
-backend the root's boot entry is in its own `/boot`, with `root=UUID=<its file system's UUID>` and the image's kernel
+list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but with no ESP of its own: on bootc's
+ostree backend the root's boot entry is in its own `/boot`, with `root=UUID=<its file system's UUID>` and the image's kernel
 arguments, and psboot boots it from there. On composefs, the method gets psboot's ESP by `--shared-esp`, never by
 `--esp`, which would format it: bootc puts the root's entry in `loader/entries` and its kernel and initrd under
 `EFI/Linux/` there, beside psboot's files, and psboot boots them. The method writes no loader (`bootctl install` is

@@ -1,5 +1,6 @@
-# The images' runtime for psboot-install's installers (ps5-install): its method (crates/bootc-method) runs mkfs and bootc install for every root
-# (ext4, btrfs, xfs; ostree or composefs), and converting a root in place. Built from the repository's root.
+# The images' runtime for psboot-install's installers (ps5-install, psboot-install): its method (crates/bootc-method)
+# runs mkfs and bootc install for every root (ext4, btrfs, xfs; ostree or composefs), and converting a root in place.
+# Built from the repository's root.
 FROM docker.io/library/rust:1.100.1-alpine3.24 AS method
 RUN apk add --no-cache musl-dev
 COPY Cargo.toml Cargo.lock /src/
@@ -8,7 +9,7 @@ RUN cargo build --quiet --release --locked --manifest-path /src/Cargo.toml -p bo
     cp /tmp/t/release/bootc-method /method
 
 FROM quay.io/fedora/fedora-minimal:45
-# bootctl puts the image's systemd-boot on the ESP for the composefs backend; mkfs.vfat makes the M.2 SSD's.
+# bootctl puts the image's systemd-boot on the ESP for the composefs backend; mkfs.vfat makes the ESP.
 # e2fsprogs and btrfs-progs: convert's resize2fs, tune2fs and btrfs-convert; util-linux: blkid, mount.
 RUN dnf -y install --setopt=install_weak_deps=False bootc selinux-policy-targeted \
         btrfs-progs xfsprogs e2fsprogs dosfstools util-linux /usr/bin/bootctl && \
