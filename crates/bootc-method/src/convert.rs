@@ -257,7 +257,7 @@ fn beside(b: &Beside, fresh_esp: bool) -> Res {
             remove(&e)?;
         }
         if fresh_esp && b.to == Backend::Composefs {
-            bootc::mkfs_esp(b.esp)?;
+            bootc::mkfs_esp(b.root, b.esp, b.to)?;
         }
         // bootc wants an empty root, and it accepts directories that are mount points.
         let hide: Vec<PathBuf> = KEEP.iter().map(|n| t.join(n)).filter(|p| p.is_dir()).collect();
