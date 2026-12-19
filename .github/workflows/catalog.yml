@@ -38,6 +38,10 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/$owner/psboot-install-runtime"
+          # images.json with a base made here (bases.yml) named by its full reference, as images.yml has it.
+          json="$RUNNER_TEMP/images.json"
+          jq --arg o "$owner" 'map_values(.images[]?.base |= if test("/") then . else "ghcr.io/\($o)/\(.)" end)' \
+            .github/images.json > "$json"
           # A manifest's digest as the registry serves it, which a copy with --preserve-digests keeps (an OCI image
           # layout's index.json names it).
           digest() { echo "sha256:$(sha256sum < "$1" | cut -d' ' -f1)"; }
@@ -85,7 +89,7 @@ jobs:
             for t in $(jq -r '.[]' <<< "$tags"); do
               if reg image.json inspect --raw "docker://$repo:$t"; then add_digest "$repo:$t"; fi
             done
-          done < <(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name)"' .github/images.json)
+          done < <(jq -r 'to_entries[] | .key as $p | .value.per_release[]? | "\($p) \(.name)"' "$json")
           # An images entry's digest, and its aliases: its image's tags that match them and are now the manifest :<tag>
           # is (as aliases["<platform>"]["<name>:<tag>"], version-sorted); an image not pushed yet has neither.
           aliases='{}'
@@ -105,9 +109,9 @@ jobs:
             [ -z "$live" ] || aliases="$(jq -c --arg p "$platform" --arg k "$name:$tag" --arg l "$live" \
               '.[$p][$k] = ($l | split("\n"))' <<< "$aliases")"
           done < <(jq -r "$up"'to_entries[] | .key as $p | .value.images[]? |
-            "\($p) \(.name) \(up) \(.aliases // "")"' .github/images.json)
+            "\($p) \(.name) \(up) \(.aliases // "")"' "$json")
           mkdir site
-          cp .github/images.json site/images.json
+          cp "$json" site/images.json
           sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
           # Version 3: images by ref, tag and digest, per_release with its image's release tags. Every list here is a
           # bootc one.
@@ -126,7 +130,7 @@ jobs:
                     | . + {image: "\($r):latest"}
                     + ($releases[$k][$n] // [] | newest | map("\($r):\(.)" as $i | {tag: ., image: $i} + digest($i))
                        | if length > 0 then {releases: .} else {} end)]} else {} end)))}' \
-            .github/images.json > site/catalog.json
+            "$json" > site/catalog.json
           cat site/catalog.json
           jq -e '.version == 3 and (.platforms | type == "object" and length > 0)
             and all(.platforms[]; .method == "bootc" and ((.images // []) + (.per_release // []) | all(.image | type == "string")))' \

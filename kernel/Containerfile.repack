@@ -1,6 +1,6 @@
 # For PR builds (images.yml): one family's package made again from a kernel
 # image's RPMs by this tree's scripts, so a change to them is built before
-# kernel.yml builds it on main. Targets: pacman, deb, alt. Context: kernel/.
+# kernel.yml builds it on main. Targets: rpm, pacman, deb, alt. Context: kernel/.
 ARG KERNEL_IMAGE=localhost/ps5-kernel:latest
 # The deb target's (deb.sh).
 ARG PLATFORM=ps5
@@ -21,10 +21,18 @@ RUN --mount=type=bind,from=kernel,src=/rpm,dst=/k --mount=type=bind,src=.,dst=/s
     mkdir /r && for f in /k/*.rpm; do bsdtar -xf "$f" -C /r; done && rm -rf /r/etc/dnf && \
     { rmdir /r/etc 2>/dev/null || true; } && PLATFORM="$PLATFORM" RELEASE=0.pr bash /src/deb.sh /r /out
 
-FROM quay.io/fedora/fedora:45 AS alt-out
+FROM quay.io/fedora/fedora:45 AS rpmbuild
 COPY --from=tree /r /r
-RUN --mount=type=bind,src=.,dst=/src dnf -y -q install rpm-build >/dev/null && \
-    SPEC=kernel-image-ps5.spec RPM_RELEASE=0.pr bash /src/rpm.sh /r /out
+RUN dnf -y -q install rpm-build >/dev/null
+
+FROM rpmbuild AS rpm-out
+RUN --mount=type=bind,src=.,dst=/src RPM_RELEASE=0.pr bash /src/rpm.sh /r /out
+
+FROM rpmbuild AS alt-out
+RUN --mount=type=bind,src=.,dst=/src SPEC=kernel-image-ps5.spec RPM_RELEASE=0.pr bash /src/rpm.sh /r /out
+
+FROM scratch AS rpm
+COPY --from=rpm-out /out /rpm
 
 FROM scratch AS pacman
 COPY --from=pacman-out /out /pacman

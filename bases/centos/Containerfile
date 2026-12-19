@@ -1,5 +1,25 @@
-# Plain CentOS Stream 10 with the Hyperscale spin's desktops (as bases/centos-hyperscale makes them). build.sh has
-# the steps.
+# CentOS Stream 10 with the CentOS Hyperscale SIG's repositories, spin release and kernel (centos-hyperscale), and the
+# spin's desktops on it and on plain CentOS Stream 10. build.sh has the steps.
+
+FROM quay.io/centos-bootc/centos-bootc:stream10 AS centos-hyperscale
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh hyperscale
+LABEL containers.bootc=1
+RUN bootc container lint
+
+FROM centos-hyperscale AS _hyperscale-desktop
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh desktop
+
+FROM _hyperscale-desktop AS centos-hyperscale-gnome
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh gnome
+RUN bootc container lint
+
+FROM _hyperscale-desktop AS centos-hyperscale-kde
+RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
+    --mount=type=tmpfs,target=/run --mount=type=tmpfs,target=/tmp /ctx/build.sh kde
+RUN bootc container lint
 
 FROM quay.io/centos-bootc/centos-bootc:stream10 AS _desktop
 RUN --mount=type=bind,target=/ctx --mount=type=cache,target=/var/cache/dnf \
