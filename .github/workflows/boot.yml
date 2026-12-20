@@ -375,10 +375,11 @@ jobs:
           fi
           if [ "$BACKEND" = offline ]; then
             # The image and the runtime stored by `ps5-install store`, by the digests a catalog gives them, on an
-            # exFAT loop disk standing in for a USB drive, while the network is up; then ps5-install auto, as stage-1
-            # runs it, in a network namespace with only lo, down: it finds them there and installs on a blank USB
-            # drive, btrfs on ostree, then ext4 on composefs with a data partition, each root following the
-            # registry's image.
+            # exFAT loop disk standing in for a USB drive, while the network is up, and with them the PS5's kernel
+            # bundle, which the image needs (its kernel is Fedora's); then ps5-install auto, as stage-1 runs it, in
+            # a network namespace with only lo, down: it finds them there and installs on a blank USB drive, btrfs
+            # on ostree, then ext4 on composefs with a data partition, each root following the registry's image
+            # and with the bundle in its /var.
             sudo env IMAGE="$image" RUNTIME="$RUNTIME" BIN="$PWD/work/psboot-ps5-test/ps5-install" bash -euo pipefail <<'OFFLINE'
           W="$(mktemp -d)"
           mkdir "$W/m" "$W/skopeo"
@@ -413,6 +414,18 @@ jobs:
                   layouts=$((layouts + 1))
                   continue
                   ;;
+              kernel-*)
+                  [ ! -e "$l/catalog.json" ]
+                  # The kernel bundle, by its reference, under its manifest's digest: each blob the bytes its name
+                  # says.
+                  jq -e '.manifests[0].annotations["org.opencontainers.image.ref.name"] | endswith("/psboot-ps5-platform:latest")' \
+                      "$l/index.json" >/dev/null
+                  m="$(jq -r '.manifests[0].digest' "$l/index.json")"
+                  [ "${l##*/}" = "kernel-${m:7:12}" ]
+                  for b in "$l"/blobs/sha256/*; do [ "$(sha256sum < "$b" | cut -d' ' -f1)" = "${b##*/}" ]; done
+                  layouts=$((layouts + 1))
+                  continue
+                  ;;
               *)
                   ref="${IMAGE%:*}@$digest"
                   cmp "$W/catalog.json" "$l/catalog.json"
@@ -422,7 +435,7 @@ jobs:
               diff -r -x catalog.json "$l" "$W/skopeo/${l##*/}"
               layouts=$((layouts + 1))
           done
-          [ "$layouts" = 2 ]
+          [ "$layouts" = 3 ]
           umount "$W/m"
           rm -rf "$W/skopeo"
           # Its live files, for psboot's Try Linux…, made from the layers stored: the kernel, the modules the live
@@ -471,11 +484,13 @@ jobs:
           grep -q 'not in an image store' "$W/auto.log"
           auto "${loop#/dev/},${store#/dev/}" dryrun=1
           grep -q 'dryrun: the image and the runtime are in image stores' "$W/auto.log"
+          grep -q "dryrun: the kernel bundle is in the image store on $store" "$W/auto.log"
           [ -z "$(blkid -p -o value -s PTTYPE "$loop")" ]
           # From the store, nothing fetched.
           from() {
               grep -qF "image $IMAGE from the image store on $store" "$W/auto.log"
               grep -qF "installer runtime $RUNTIME from the image store on $store" "$W/auto.log"
+              grep -q "kernel bundle .*/psboot-ps5-platform:latest from the image store on $store" "$W/auto.log"
               if grep -q 'from ghcr.io' "$W/auto.log"; then exit 1; fi
           }
           auto "${loop#/dev/},${store#/dev/}" filesystem=btrfs backend=ostree
@@ -487,6 +502,7 @@ jobs:
           mount "${loop}p1" "$W/m"
           grep -q "^options .*root=UUID=$uuid " "$W"/m/boot/loader/entries/*.conf
           follows "$(echo "$W"/m/ostree/deploy/*/deploy/*.0.origin)"
+          [ -s "$(echo "$W"/m/ostree/deploy/*/var/lib/psboot/kernel/vmlinuz)" ]
           umount "$W/m"
           blank 40961M
           auto "${loop#/dev/},${store#/dev/}" filesystem=ext4 backend=composefs usb_data_gib=1
@@ -501,6 +517,7 @@ jobs:
           mount "${loop}p1" "$W/m"
           [ -d "$W/m/composefs" ] && [ ! -e "$W/m/ostree/deploy" ]
           follows "$(echo "$W"/m/state/deploy/*/*.origin)"
+          [ -s "$W/m/state/os/default/var/lib/psboot/kernel/vmlinuz" ]
           umount "$W/m"
           mount -o ro "${loop}p2" "$W/m"
           entry="$(cat "$W"/m/loader/entries/*.conf)"
