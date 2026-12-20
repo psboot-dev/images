@@ -1,5 +1,5 @@
 # For PR builds (images.yml): one family's package made again from a kernel
-# image's RPMs by this tree's scripts, so a change to them is built before
+# image's RPMs (asahi-kernel's .deb) by this tree's scripts, so a change to them is built before
 # kernel.yml builds it on main. Targets: rpm, pacman, deb, alt. Context: kernel/.
 ARG KERNEL_IMAGE=localhost/ps5-kernel:latest
 # The deb target's (deb.sh).
@@ -13,13 +13,16 @@ RUN --mount=type=bind,from=kernel,src=/rpm,dst=/k \
 FROM tree AS pacman-out
 RUN --mount=type=bind,src=.,dst=/src RELEASE=0.pr bash /src/pacman.sh /r /out
 
-# Its own tree: Arch has no arm64 image.
+# Its own tree: Arch has no arm64 image. asahi-kernel has no RPMs: its tree is its .deb's.
 FROM docker.io/library/debian:trixie AS deb-out
 ARG PLATFORM
-RUN --mount=type=bind,from=kernel,src=/rpm,dst=/k --mount=type=bind,src=.,dst=/src \
-    apt-get -qq update && apt-get -qq install -y --no-install-recommends libarchive-tools >/dev/null && \
-    mkdir /r && for f in /k/*.rpm; do bsdtar -xf "$f" -C /r; done && rm -rf /r/etc/dnf && \
-    { rmdir /r/etc 2>/dev/null || true; } && PLATFORM="$PLATFORM" RELEASE=0.pr bash /src/deb.sh /r /out
+RUN --mount=type=bind,from=kernel,src=/,dst=/k --mount=type=bind,src=.,dst=/src \
+    mkdir /r && if [ -d /k/rpm ]; then \
+        apt-get -qq update && apt-get -qq install -y --no-install-recommends libarchive-tools >/dev/null && \
+        for f in /k/rpm/*.rpm; do bsdtar -xf "$f" -C /r; done && rm -rf /r/etc/dnf && \
+        { rmdir /r/etc 2>/dev/null || true; }; \
+    else for f in /k/deb/*.deb; do dpkg-deb -x "$f" /r; done; fi && \
+    PLATFORM="$PLATFORM" RELEASE=0.pr bash /src/deb.sh /r /out
 
 FROM quay.io/fedora/fedora:45 AS rpmbuild
 COPY --from=tree /r /r
