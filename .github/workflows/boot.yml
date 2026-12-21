@@ -37,6 +37,7 @@ jobs:
     if: github.event.action != 'closed'
     uses: ./.github/workflows/changes.yml
     permissions:
+      contents: read
       pull-requests: read
     with:
       paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|build/asahi/psboot-asahi.rev|.github/workflows/boot.yml

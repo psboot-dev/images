@@ -19,6 +19,7 @@ jobs:
   changes:
     uses: ./.github/workflows/changes.yml
     permissions:
+      contents: read
       pull-requests: read
     with:
       paths: kernel/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|build/family-rpm.sh|build/family-pacman.sh|build/family-deb.sh|build/family-alt.sh|build/added.sh|build/empty-run-tmp.sh|tests/*|.github/workflows/tests.yml

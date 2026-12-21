@@ -37,6 +37,7 @@ jobs:
   changes:
     uses: ./.github/workflows/changes.yml
     permissions:
+      contents: read
       pull-requests: read
     with:
       paths: Containerfile|bases/*|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-ps5.spec|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml

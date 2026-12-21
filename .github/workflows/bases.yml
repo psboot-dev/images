@@ -22,9 +22,10 @@ jobs:
   changes:
     uses: ./.github/workflows/changes.yml
     permissions:
+      contents: read
       pull-requests: read
     with:
-      paths: bases/*|.github/workflows/changes.yml|.github/workflows/bases.yml
+      paths: bases/*|.github/workflows/changes.yml|.github/changes.sh|.github/workflows/bases.yml
 
   build:
     needs: changes
