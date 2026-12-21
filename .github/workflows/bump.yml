@@ -66,9 +66,9 @@ jobs:
           NEW: ${{ steps.rev.outputs.new }}
         run: |
           read -r url _ < build/ps5/psboot-ps5.rev
-          bash .github/bump-pr.sh psboot-ps5-bump build/ps5/psboot-ps5.rev "psboot-ps5 ${NEW::7}" \
+          bash .github/bump-pr.sh pr psboot-ps5-bump "psboot-ps5 ${NEW::7}" \
             "build/ps5/psboot-ps5.rev to psboot-ps5 $NEW, whose psboot-ps5:${NEW::12} is on ghcr.io: $url/compare/${OLD::12}...${NEW::12}
-          tests and boot run on this branch; kernel and images run once it is on main." tests.yml boot.yml
+          tests and boot run on this branch; kernel and images run once it is on main." build/ps5/psboot-ps5.rev -- tests.yml boot.yml
 
   psboot-asahi:
     runs-on: ubuntu-26.04
@@ -115,9 +115,9 @@ jobs:
           NEW: ${{ steps.rev.outputs.new }}
         run: |
           read -r url _ < build/asahi/psboot-asahi.rev
-          bash .github/bump-pr.sh psboot-asahi-bump build/asahi/psboot-asahi.rev "psboot-asahi ${NEW::7}" \
+          bash .github/bump-pr.sh pr psboot-asahi-bump "psboot-asahi ${NEW::7}" \
             "build/asahi/psboot-asahi.rev to psboot-asahi $NEW, whose psboot-asahi:${NEW::12} has another m1n1 or U-Boot: $url/compare/${OLD::12}...${NEW::12}
-          tests and boot run on this branch; the asahi images take it at their next build on main." tests.yml boot.yml
+          tests and boot run on this branch; the asahi images take it at their next build on main." build/asahi/psboot-asahi.rev -- tests.yml boot.yml
 
   psboot:
     runs-on: ubuntu-26.04
@@ -151,6 +151,6 @@ jobs:
           OLD: ${{ steps.rev.outputs.old }}
           NEW: ${{ steps.rev.outputs.new }}
         run: |
-          bash .github/bump-pr.sh psboot-bump build/psboot.copr "psboot $NEW" \
+          bash .github/bump-pr.sh pr psboot-bump "psboot $NEW" \
             "build/psboot.copr to psboot $NEW, built in its COPR: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/psboot/compare/v$OLD...v$NEW
-          the rpm images install it at their next build on main." tests.yml
+          the rpm images install it at their next build on main." build/psboot.copr -- tests.yml

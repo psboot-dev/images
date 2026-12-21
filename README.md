@@ -133,8 +133,9 @@ The details are in each workflow. The tags that installed systems follow are pus
   on pull requests, by hand.
 - [`catalog`](.github/workflows/catalog.yml): the catalog and its page; after boot and images on main, on changes to
   their files, by hand.
-- [`tests`](.github/workflows/tests.yml): the kernel pin per package family, the build helpers, `cargo test` and the
-  pins; on pull requests and pushes to main.
+- [`tests`](.github/workflows/tests.yml): the kernel pin per package family, the build helpers, `cargo test`, the
+  pins, and that `.github/bump-pr.sh` and `.github/changes.sh`, the same in psboot's four repositories, are those
+  `.github/shared.sha256` names; on pull requests and pushes to main.
 - [`bump`](.github/workflows/bump.yml): the pull requests that move the psboot-ps5, psboot-asahi and psboot pins;
   daily, by hand.
 - [`ublue`](.github/workflows/ublue.yml): ublue-os/main for arm64 with [`ublue/`](ublue)'s patches, pushing nothing;

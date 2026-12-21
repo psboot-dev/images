@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "build/ps5/psboot-ps5.rev", "build/asahi/psboot-asahi.rev", "build/family-rpm.sh", "build/family-pacman.sh", "build/family-deb.sh", "build/family-alt.sh", "build/added.sh", "build/empty-run-tmp.sh", "tests/**", ".github/workflows/tests.yml"]
+    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "build/ps5/psboot-ps5.rev", "build/asahi/psboot-asahi.rev", "build/family-rpm.sh", "build/family-pacman.sh", "build/family-deb.sh", "build/family-alt.sh", "build/added.sh", "build/empty-run-tmp.sh", "tests/**", ".github/workflows/tests.yml", ".github/bump-pr.sh", ".github/changes.sh", ".github/shared.sha256"]
   pull_request:
   workflow_dispatch:
 
@@ -62,6 +62,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The CI scripts psboot's repositories share are the ones .github/shared.sha256 names
+        run: sha256sum --strict -c .github/shared.sha256
       - name: psboot-ps5.rev pins a psboot-ps5 commit whose artifact, with the digest pinned, and its tests are on ghcr.io
         run: |
           f=build/ps5/psboot-ps5.rev
