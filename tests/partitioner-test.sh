@@ -13,6 +13,7 @@ end() {
 trap end EXIT
 mkdir "$R"
 mount --bind "$R" "$R"
+mount --make-private "$R"
 cid="$(podman create "$1")"
 podman export "$cid" | tar -C "$R" -x
 podman rm "$cid" >/dev/null
@@ -51,9 +52,9 @@ seen="$(PSBOOT_DISKS=/dev/nbd0 SYSTEMD_IGNORE_CHROOT=1 chroot "$R" pkexec /tmp/s
 echo "$seen"
 [ "$seen" = "['nbd0'] ['nbd0p1']" ] || failed "it sees other disks"
 
-printf secret | chroot "$R" cryptsetup open /dev/nbd0p1 psboot-test -
-[ -e /dev/mapper/psboot-test ]
-pkill -f '/usr/bin/blivet-gui( |$)'
+printf secret | chroot "$R" cryptsetup open /dev/nbd0p1 psboot-test - && [ -e /dev/mapper/psboot-test ] ||
+  failed "the LUKS volume does not open"
+pkill -f '/blivet-gui( |$)' || failed "no blivet-gui to end"
 for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
 if kill -0 "$pid" 2>/dev/null; then failed "it did not end with blivet-gui"; fi
 [ ! -e /dev/mapper/psboot-test ] || failed "a LUKS volume is still open"
