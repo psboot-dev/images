@@ -45,7 +45,7 @@ for _ in $(seq 20); do
     for d in $new; do
         umount "/dev/$d" 2>/dev/null
         # Only swap in use: swapoff opens any device to write, after which udev reads it, and it is busy again.
-        ! grep -q "^/dev/$d[[:space:]]" /proc/swaps || swapoff "/dev/$d"
+        ! grep -q "^/dev/${d}[[:space:]]" /proc/swaps || swapoff "/dev/$d"
         why="$(dmsetup remove --retry "/dev/$d" 2>&1)" || last="$d: $why"
     done
     sleep 0.5
