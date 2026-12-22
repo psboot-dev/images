@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Tools
-        run: sudo apt-get update -q && sudo apt-get install -yq podman skopeo zstd jq qemu-utils gdisk "linux-modules-extra-$(uname -r)" shellcheck
+        run: sudo apt-get update -q && sudo apt-get install -yq podman skopeo zstd jq qemu-utils gdisk cryptsetup-bin shellcheck
       - run: shellcheck -e SC2015 partitioner/psboot-partitioner .github/index.sh tests/partitioner-test.sh
       - name: Build
         run: sudo podman build -q -t localhost/psboot-partitioner partitioner
