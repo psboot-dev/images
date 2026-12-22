@@ -26,6 +26,8 @@ export PSBOOT_NOT
 lines="$(cat /sys/class/drm/*/modes 2>/dev/null | head -n 1 | sed 's/.*x\([0-9]*\).*/\1/')"
 GDK_DPI_SCALE="$(awk -v l="${lines:-1080}" 'BEGIN { s = l / 675; print s < 1 ? 1 : s }')"
 export GDK_DPI_SCALE GDK_BACKEND=wayland GTK_A11Y=none NO_AT_BRIDGE=1
+# GTK's icons, which are this image's own: bwrap cannot leave an initramfs, and GTK would have none.
+export GLYCIN_DISABLE_SANDBOX=i-know-the-risks
 export XDG_RUNTIME_DIR=/run/user/0 WLR_RENDERER=pixman LIBSEAT_BACKEND=seatd
 seatd &
 seat=$!
