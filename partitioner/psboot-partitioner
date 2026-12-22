@@ -1,0 +1,44 @@
+#!/bin/bash
+# blivet-gui on the disks PSBOOT_DISKS names, until it is closed. In a chroot with the machine's /dev, /proc, /sys and
+# /lib/modules, and its own /run and /tmp; psboot has let go of the screen and the input devices.
+set -u
+export PATH=/usr/sbin:/usr/bin HOME=/root LANG="${LANG:-C.UTF-8}"
+# udevadm does nothing in a chroot otherwise.
+export SYSTEMD_IGNORE_CHROOT=1
+: "${PSBOOT_DISKS:?the disks to change}"
+
+mkdir -p /run/udev /run/lock /run/lvm /run/user/0
+chmod 700 /run/user/0
+/usr/lib/systemd/systemd-udevd --daemon
+udevadm trigger --action=add --subsystem-match=block --subsystem-match=input --subsystem-match=drm --subsystem-match=graphics
+udevadm settle -t 20
+
+# Device-mapper's from before are psboot's.
+dm() { find /sys/block -maxdepth 1 -name 'dm-*' -printf '%f\n' | sort; }
+PSBOOT_NOT="$(dm | tr '\n' ' ')"
+export PSBOOT_NOT
+
+# Text as large on a TV as psboot's own.
+lines="$(cat /sys/class/drm/*/modes 2>/dev/null | head -n 1 | sed 's/.*x\([0-9]*\).*/\1/')"
+GDK_DPI_SCALE="$(awk -v l="${lines:-1080}" 'BEGIN { s = l / 675; print s < 1 ? 1 : s }')"
+export GDK_DPI_SCALE GDK_BACKEND=wayland GTK_A11Y=none NO_AT_BRIDGE=1
+export XDG_RUNTIME_DIR=/run/user/0 WLR_RENDERER=pixman LIBSEAT_BACKEND=seatd
+seatd &
+seat=$!
+for _ in $(seq 50); do [ -S /run/seatd.sock ] && break; sleep 0.1; done
+cage -d -- blivet-gui
+status=$?
+
+# What it opened on the disks, closed again: nothing of it in use, all of it written.
+for _ in 1 2 3 4 5; do
+    new="$(comm -13 <(tr ' ' '\n' <<<"$PSBOOT_NOT" | sed '/^$/d') <(dm))"
+    [ -n "$new" ] || break
+    for d in $new; do
+        umount "/dev/$d" 2>/dev/null
+        swapoff "/dev/$d" 2>/dev/null
+        dmsetup remove "/dev/$d" 2>/dev/null
+    done
+done
+kill "$seat"
+udevadm control --exit
+exit "$status"

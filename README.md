@@ -107,6 +107,8 @@ reader needs; nothing is put together from names. `version` is 3 (a reader of an
   raw disk images would be `disk`, one of root file systems (from kiwi or distrobuilder recipes) `rootfs`;
 - `runtime`: the installer's runtime, `ghcr.io/<owner>/psboot-install-runtime` by the digest of its index (amd64
   and arm64), in which the installer runs the method; none before it is pushed;
+- `partitioner`: [`partitioner/`](partitioner), blivet-gui on a bare screen for partitioning by hand,
+  `ghcr.io/<owner>/psboot-partitioner` likewise;
 - `images`: each entry of `.github/images.json` with its `image` (`ghcr.io/<owner>/<platform>-<name>:<tag>`),
   `tag`, `digest` and `aliases` (those of its image's tags now the same manifest, version-sorted);
 - `per_release`: each entry with its `image` at `latest` (the newest release) and `releases`: the release tags
