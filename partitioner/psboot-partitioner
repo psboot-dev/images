@@ -35,16 +35,21 @@ for _ in $(seq 50); do [ -S /run/seatd.sock ] && break; sleep 0.1; done
 cage -d -- blivet-gui
 status=$?
 
-# What it opened on the disks, closed again: nothing of it in use, all of it written.
-for _ in 1 2 3 4 5; do
+# What it opened on the disks, closed again: nothing of it in use, all of it written. One a program that ends or udev
+# still reads takes another try.
+last=
+for _ in $(seq 20); do
+    udevadm settle -t 5
     new="$(dm | grep -vxF "$(tr ' ' '\n' <<<"${PSBOOT_NOT:-none}")")"
     [ -n "$new" ] || break
     for d in $new; do
         umount "/dev/$d" 2>/dev/null
         swapoff "/dev/$d" 2>/dev/null
-        dmsetup remove "/dev/$d" 2>/dev/null
+        why="$(dmsetup remove "/dev/$d" 2>&1)" || last="$d: $why"
     done
+    sleep 0.5
 done
+[ -z "$new" ] || echo "still open: $last"
 kill "$seat"
 udevadm control --exit
 exit "$status"
