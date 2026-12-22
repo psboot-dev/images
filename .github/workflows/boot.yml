@@ -40,7 +40,7 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|build/asahi/psboot-asahi.rev|.github/workflows/boot.yml
+      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|build/asahi/psboot-asahi.rev|.github/index.sh|.github/workflows/boot.yml
 
   # Each architecture's manifest, tagged <key>-<arch> by its sources and base images on main (<scope>-<arch> elsewhere:
   # pr-<n> on a pull request, branch-<name> on another branch), which stay: runtime-index makes them one index, and a
@@ -137,12 +137,12 @@ jobs:
 
   # The runtime: an OCI index of the two manifests, amd64 first, tagged <key>, latest and src-<its sources> on main
   # (<scope> elsewhere). latest and src are the key's index, never one of their own: the catalog names it by digest,
-  # and an untagged one is pruned. After a revert latest is the build reverted from. The same children make the same
-  # bytes, so every tag PUT has the same digest.
+  # and an untagged one is pruned. After a revert latest is the build reverted from.
   runtime-index:
     needs: runtime
     runs-on: ubuntu-26.04
     permissions:
+      contents: read
       packages: write
     outputs:
       ref: ${{ steps.i.outputs.ref }}
@@ -160,38 +160,17 @@ jobs:
       TAG_AMD64: ${{ needs.runtime.outputs.tag_amd64 }}
       TAG_ARM64: ${{ needs.runtime.outputs.tag_arm64 }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Push the index
         id: i
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           [ "$KEY" = "$KEY_ARM64" ] || { echo "::error::the builds' keys differ ($KEY, $KEY_ARM64): a base moved, run it again"; exit 1; }
-          repo="${GITHUB_REPOSITORY_OWNER,,}/psboot-install-runtime"
-          # A child's descriptor, by the bytes the registry serves.
-          desc() {
-            skopeo inspect --raw "docker://$2" > "$1.json"
-            jq -cS --arg a "$1" --arg d "sha256:$(sha256sum < "$1.json" | cut -d' ' -f1)" --argjson s "$(stat -c %s "$1.json")" \
-              '{mediaType: (.mediaType // "application/vnd.oci.image.manifest.v1+json"), digest: $d, size: $s,
-                platform: {architecture: $a, os: "linux"}} + if .artifactType then {artifactType} else {} end' "$1.json"
-          }
-          jq -jcSn --argjson a "$(desc amd64 "$REF_AMD64")" --argjson b "$(desc arm64 "$REF_ARM64")" \
-            '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: [$a, $b]}' > index.json
-          cat index.json && echo
-          digest="sha256:$(sha256sum < index.json | cut -d' ' -f1)"
           tags="$KEY latest $SRC"
           [ -z "$SCOPE" ] || tags="$SCOPE"
-          token=
-          for t in $tags; do
-            [ "$(skopeo inspect --raw "docker://ghcr.io/$repo:$t" 2>/dev/null | sha256sum)" != "$(sha256sum < index.json)" ] || continue
-            [ -n "$token" ] || token="$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GITHUB_TOKEN" | curl -fsS -K - \
-              "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" | jq -r .token)"
-            put="$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -fsS -K - -X PUT -o /dev/null -D - \
-              -H 'Content-Type: application/vnd.oci.image.index.v1+json' --data-binary @index.json \
-              "https://ghcr.io/v2/$repo/manifests/$t" | tr -d '\r' | sed -n 's/^docker-content-digest: *//Ip')"
-            [ "$put" = "$digest" ] || { echo "::error::ghcr.io/$repo:$t is ${put:-not pushed}, not $digest"; exit 1; }
-            echo "ghcr.io/$repo:$t $digest"
-          done
-          echo "ref=ghcr.io/$repo@$digest" >> "$GITHUB_OUTPUT"
+          # shellcheck disable=SC2086 # one tag per word
+          bash .github/index.sh psboot-install-runtime "$REF_AMD64" "$REF_ARM64" $tags
 
       - name: Every tag is that index of the children their tags name
         env:

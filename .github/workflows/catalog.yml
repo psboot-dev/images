@@ -9,9 +9,9 @@ on:
     paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml", "build/ps5/psboot-ps5.rev"]
   pull_request:
     paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml", "build/ps5/psboot-ps5.rev"]
-  # After boot may have built a new runtime, and after images pushed new tags.
+  # After boot may have built a new runtime, partitioner a new psboot-partitioner, and images pushed new tags.
   workflow_run:
-    workflows: [boot, images]
+    workflows: [boot, images, partitioner]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -68,6 +68,11 @@ jobs:
             fi
           done
           [ -n "$runtime" ] || echo "::warning::no $image:latest yet: the catalog names no runtime"
+          # blivet-gui for partitioning by hand (partitioner.yml), likewise.
+          partitioner=
+          if reg partitioner.json inspect --raw "docker://ghcr.io/$owner/psboot-partitioner:latest"; then
+            partitioner="ghcr.io/$owner/psboot-partitioner@$(digest partitioner.json)"
+          fi
           # The PS5 boot files the payload takes: the artifact build/ps5/psboot-ps5.rev pins, by its digest.
           { read -r p5url _; read -r p5digest; } < build/ps5/psboot-ps5.rev
           p5owner="${p5url%/*}"
@@ -115,13 +120,14 @@ jobs:
           sed "s|@SOURCE@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|" web/index.html > site/index.html
           # Version 3: images by ref, tag and digest, per_release with its image's release tags. Every list here is a
           # bootc one.
-          jq --arg owner "$owner" --arg runtime "$runtime" --arg boot_files "$boot_files" --argjson releases "$releases" \
+          jq --arg owner "$owner" --arg runtime "$runtime" --arg partitioner "$partitioner" --arg boot_files "$boot_files" --argjson releases "$releases" \
             --argjson aliases "$aliases" --argjson digests "$digests" "$up"'
             def newest: sort_by([. != "latest", -((tonumber?) // 0)]);
             def digest($i): $digests[$i] | if . then {digest: .} else {} end;
             {version: 3, platforms: with_entries(.key as $k | "ghcr.io/\($owner)/\($k)-" as $pre
               | .value |= ({method: "bootc"}
                 + (if $runtime != "" then {runtime: $runtime} else {} end)
+                + (if $partitioner != "" then {partitioner: $partitioner} else {} end)
                 + (if $k == "ps5" then {boot_files: $boot_files} else {} end)
                 + (if .images then {images: [.images[] | up as $t | "\(.name):\($t)" as $nt
                     | del(.aliases, .mirror) + {image: "\($pre)\($nt)", tag: $t} + digest("\($pre)\($nt)")
