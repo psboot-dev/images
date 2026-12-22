@@ -10,7 +10,11 @@ export SYSTEMD_IGNORE_CHROOT=1
 mkdir -p /run/udev /run/lock /run/lvm /run/user/0
 chmod 700 /run/user/0
 /usr/lib/systemd/systemd-udevd --daemon
-udevadm trigger --action=add --subsystem-match=block --subsystem-match=input --subsystem-match=drm --subsystem-match=graphics
+udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm --subsystem-match=graphics
+# No other disk: psboot-install has the drive locked, which udev would wait for.
+for d in $PSBOOT_DISKS; do
+    udevadm trigger --action=add --subsystem-match=block --sysname-match="${d##*/}" --sysname-match="${d##*/}p*"
+done
 udevadm settle -t 20
 
 # Device-mapper's from before are psboot's.
@@ -31,7 +35,7 @@ status=$?
 
 # What it opened on the disks, closed again: nothing of it in use, all of it written.
 for _ in 1 2 3 4 5; do
-    new="$(comm -13 <(tr ' ' '\n' <<<"$PSBOOT_NOT" | sed '/^$/d') <(dm))"
+    new="$(dm | grep -vxF "$(tr ' ' '\n' <<<"${PSBOOT_NOT:-none}")")"
     [ -n "$new" ] || break
     for d in $new; do
         umount "/dev/$d" 2>/dev/null
