@@ -40,22 +40,23 @@ chmod +x "$R/tmp/seen"
 PSBOOT_DISKS=/dev/nbd0 WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
   chroot "$R" /usr/libexec/psboot-partitioner >"$W/log" 2>&1 &
 pid=$!
-daemon() { pgrep -f '/blivet-gui-daemon' >/dev/null; }
+daemon() { pgrep -f 'pkexec .*blivet-gui-daemon' >/dev/null; }
+failed() { cat "$W/log"; pgrep -af 'blivet|cage|seatd|udevd' || :; echo "::error::$1"; exit 1; }
 for _ in $(seq 60); do daemon && break; kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-daemon || { cat "$W/log"; echo "::error::blivet-gui did not start"; exit 1; }
+daemon || failed "blivet-gui did not start"
 sleep 10
-{ daemon && kill -0 "$pid"; } || { cat "$W/log"; echo "::error::blivet-gui ended"; exit 1; }
+{ daemon && kill -0 "$pid"; } || failed "blivet-gui ended"
 
 seen="$(PSBOOT_DISKS=/dev/nbd0 SYSTEMD_IGNORE_CHROOT=1 chroot "$R" pkexec /tmp/seen)"
 echo "$seen"
-[ "$seen" = "['nbd0'] ['nbd0p1']" ]
+[ "$seen" = "['nbd0'] ['nbd0p1']" ] || failed "it sees other disks"
 
 printf secret | chroot "$R" cryptsetup open /dev/nbd0p1 psboot-test -
 [ -e /dev/mapper/psboot-test ]
 pkill -f '/usr/bin/blivet-gui( |$)'
 for _ in $(seq 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-if kill -0 "$pid" 2>/dev/null; then cat "$W/log"; echo "::error::it did not end with blivet-gui"; exit 1; fi
-[ ! -e /dev/mapper/psboot-test ] || { cat "$W/log"; echo "::error::a LUKS volume is still open"; exit 1; }
-if pgrep -x seatd >/dev/null; then echo "::error::seatd still runs"; exit 1; fi
+if kill -0 "$pid" 2>/dev/null; then failed "it did not end with blivet-gui"; fi
+[ ! -e /dev/mapper/psboot-test ] || failed "a LUKS volume is still open"
+if pgrep -x seatd >/dev/null; then failed "seatd still runs"; fi
 blockdev --rereadpt /dev/nbd0
 echo "partitioner: ok"
