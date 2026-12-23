@@ -1,6 +1,6 @@
 # For now: AlmaLinux's desktops on Kitten, made from AlmaLinux/atomic-desktop#240 as its own CI would make them.
 # Once that is merged and quay.io has atomic-desktop-*:10-kitten, the images.json entries take those and this goes.
-ARG REV=45851cd1050ccccc34c9ea16bd233b3a4c061da4
+ARG REV=5a91095750eb9448d1eadd09d2ddc8abedb3fb96
 
 FROM quay.io/almalinuxorg/almalinux-bootc:10-kitten AS _src
 ARG REV
