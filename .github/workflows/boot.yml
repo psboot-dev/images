@@ -1,27 +1,20 @@
 name: boot
 
-# psboot-install-runtime (where an installer runs crates/bootc-method), one index for amd64 and arm64, and bootc
-# installs through it: the PS5's with psboot-ps5's ps5-install and the psboot-ps5 command's tests from its
-# psboot-ps5:test-<commit>, at the commit build/ps5/psboot-ps5.rev pins (the boot files are psboot-ps5's, from its
-# psboot-ps5:<commit>); an asahi image's in a Mac's free space with psboot-install, as psboot-asahi's psboot has it at
-# the commit build/asahi/psboot-asahi.rev pins (tests/asahi-install-test.sh).
+# bootc installs through psboot's installer runtime (psboot-install-runtime): the PS5's with psboot-ps5's ps5-install and
+# the psboot-ps5 command's tests from its psboot-ps5:test-<commit>, at the commit build/ps5/psboot-ps5.rev pins (the boot
+# files are psboot-ps5's, from its psboot-ps5:<commit>); an asahi image's in a Mac's free space with psboot-install, as
+# psboot-asahi's psboot has it at the commit build/asahi/psboot-asahi.rev pins (tests/asahi-install-test.sh).
 
 on:
   push:
     branches: [main]
-    # crates/ and Cargo.*: after kernel, as images, whose ps5 images name the runtime.
     paths:
       - "tests/bootc-test.sh"
       - "tests/asahi-install-test.sh"
       - "build/asahi/psboot-asahi.rev"
       - ".github/workflows/boot.yml"
-  # Every pull request, so boot-ok can be a required check; changes skips the rest. closed: runtime-pr-tags.
+  # Every pull request, so boot-ok can be a required check; changes skips the rest.
   pull_request:
-    types: [opened, synchronize, reopened, closed]
-  workflow_run:
-    workflows: [kernel]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -34,214 +27,16 @@ concurrency:
 
 jobs:
   changes:
-    if: github.event.action != 'closed'
     uses: ./.github/workflows/changes.yml
     permissions:
       contents: read
       pull-requests: read
     with:
-      paths: runtime/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|build/asahi/psboot-asahi.rev|.github/index.sh|.github/workflows/boot.yml
+      paths: build/ps5/psboot-ps5.rev|tests/bootc-test.sh|tests/asahi-install-test.sh|build/asahi/psboot-asahi.rev|.github/psboot.sh|.github/workflows/boot.yml
 
-  # Each architecture's manifest, tagged <key>-<arch> by its sources and base images on main (<scope>-<arch> elsewhere:
-  # pr-<n> on a pull request, branch-<name> on another branch), which stay: runtime-index makes them one index, and a
-  # tagged manifest is never pruned. Images name the runtime by digest, so a key's manifest is pushed once and stays.
-  runtime:
-    needs: changes
-    if: >-
-      needs.changes.outputs.run == 'true' &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
-    name: runtime (${{ matrix.arch }})
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
-    # Each architecture's build sets its own.
-    outputs:
-      key_amd64: ${{ steps.r.outputs.key_amd64 }}
-      tag_amd64: ${{ steps.r.outputs.tag_amd64 }}
-      ref_amd64: ${{ steps.r.outputs.ref_amd64 }}
-      built_amd64: ${{ steps.r.outputs.built_amd64 }}
-      key_arm64: ${{ steps.r.outputs.key_arm64 }}
-      tag_arm64: ${{ steps.r.outputs.tag_arm64 }}
-      ref_arm64: ${{ steps.r.outputs.ref_arm64 }}
-      built_arm64: ${{ steps.r.outputs.built_arm64 }}
-      src: ${{ steps.r.outputs.src }}
-      scope: ${{ steps.r.outputs.scope }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Tools
-        if: matrix.arch == 'arm64'
-        run: |
-          command -v podman >/dev/null && command -v skopeo >/dev/null && command -v zstd >/dev/null &&
-            command -v jq >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq podman skopeo zstd jq; }
-
-      - name: Build and push unless main has it
-        id: r
-        env:
-          ARCH: ${{ matrix.arch }}
-          PR: ${{ github.event.number }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/psboot-install-runtime"
-          # Its sources: runtime/ and the method's crate (as images.yml has them).
-          sources="$(find runtime crates Cargo.toml Cargo.lock -type f | sort)"
-          # The base images' digests are their indexes', the same on either runner: one key for both.
-          # shellcheck disable=SC2086 # one path per word
-          key="$( (sed -n 's/^FROM \([^ ]*\).*/\1/p' runtime/Containerfile | while read -r b; do
-            skopeo inspect --format '{{.Digest}}' "docker://$b"; done; cat $sources) | sha256sum | cut -c1-12)"
-          # shellcheck disable=SC2086 # one path per word
-          echo "src=src-$(cat $sources | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-          echo "key_$ARCH=$key" >> "$GITHUB_OUTPUT"
-          # Each tag's manifest has its own time: the same build by its file.
-          files() { skopeo inspect --raw "docker://$image:$1" 2>/dev/null | jq -c '[.layers[].digest]'; }
-          have="$(files "$key-$ARCH")"
-          # The manifest as the registry has it, by its digest.
-          pinned() {
-            digest="sha256:$(skopeo inspect --raw "docker://$image:$1" | sha256sum | cut -d' ' -f1)"
-            printf 'tag_%s=%s\nref_%s=%s\n' "$ARCH" "$1" "$ARCH" "$image@$digest" >> "$GITHUB_OUTPUT"
-          }
-          scope=
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            scope="pr-$PR"
-          elif [ "$GITHUB_REF" != refs/heads/main ]; then
-            scope="branch-${GITHUB_REF_NAME//[^A-Za-z0-9_.-]/-}"
-          fi
-          echo "scope=$scope" >> "$GITHUB_OUTPUT"
-          tag=
-          if [ -n "$scope" ]; then
-            [ -n "$have" ] || tag="$scope-$ARCH"
-          elif [ -z "$have" ]; then
-            tag="$key-$ARCH"
-          fi
-          if [ -z "$tag" ]; then
-            pinned "$key-$ARCH"
-          else
-            sudo podman build -q -t localhost/psboot-install-runtime -f runtime/Containerfile .
-            cid="$(sudo podman create localhost/psboot-install-runtime)"
-            sudo podman export "$cid" | zstd -q -T0 -19 -o runtime.tar.zst
-            sudo podman rm -f "$cid" >/dev/null
-            ls -l runtime.tar.zst
-            # Root's own auth file: skopeo, run as the runner, cannot read one root wrote.
-            auth="REGISTRY_AUTH_FILE=$RUNNER_TEMP/root-auth.json"
-            echo "$GITHUB_TOKEN" | sudo env "$auth" podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            sudo podman artifact add "$image:$tag" runtime.tar.zst
-            sudo env "$auth" podman artifact push "$image:$tag"
-            pinned "$tag"
-            echo "built_$ARCH=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  # The runtime: an OCI index of the two manifests, amd64 first, tagged <key>, latest and src-<its sources> on main
-  # (<scope> elsewhere). latest and src are the key's index, never one of their own: the catalog names it by digest,
-  # and an untagged one is pruned. After a revert latest is the build reverted from.
-  runtime-index:
-    needs: runtime
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      ref: ${{ steps.i.outputs.ref }}
-      ref_amd64: ${{ needs.runtime.outputs.ref_amd64 }}
-      built_amd64: ${{ needs.runtime.outputs.built_amd64 }}
-      ref_arm64: ${{ needs.runtime.outputs.ref_arm64 }}
-      built_arm64: ${{ needs.runtime.outputs.built_arm64 }}
-    env:
-      SCOPE: ${{ needs.runtime.outputs.scope }}
-      KEY: ${{ needs.runtime.outputs.key_amd64 }}
-      KEY_ARM64: ${{ needs.runtime.outputs.key_arm64 }}
-      SRC: ${{ needs.runtime.outputs.src }}
-      REF_AMD64: ${{ needs.runtime.outputs.ref_amd64 }}
-      REF_ARM64: ${{ needs.runtime.outputs.ref_arm64 }}
-      TAG_AMD64: ${{ needs.runtime.outputs.tag_amd64 }}
-      TAG_ARM64: ${{ needs.runtime.outputs.tag_arm64 }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Push the index
-        id: i
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          [ "$KEY" = "$KEY_ARM64" ] || { echo "::error::the builds' keys differ ($KEY, $KEY_ARM64): a base moved, run it again"; exit 1; }
-          tags="$KEY latest $SRC"
-          [ -z "$SCOPE" ] || tags="$SCOPE"
-          # shellcheck disable=SC2086 # one tag per word
-          bash .github/index.sh psboot-install-runtime "$REF_AMD64" "$REF_ARM64" $tags
-
-      - name: Every tag is that index of the children their tags name
-        env:
-          REF: ${{ steps.i.outputs.ref }}
-        run: |
-          image="${REF%@*}"
-          tags="$KEY latest $SRC"
-          [ -z "$SCOPE" ] || tags="$SCOPE"
-          for t in $tags; do
-            skopeo inspect --raw "docker://$image:$t" > index.json
-            [ "sha256:$(sha256sum < index.json | cut -d' ' -f1)" = "${REF#*@}" ] || { echo "::error::$image:$t is not $REF"; exit 1; }
-          done
-          jq -e '.schemaVersion == 2 and .mediaType == "application/vnd.oci.image.index.v1+json" and
-            [.manifests[].platform | "\(.os)/\(.architecture)"] == ["linux/amd64", "linux/arm64"]' index.json
-          for a in amd64 arm64; do
-            tag="TAG_${a^^}"
-            skopeo inspect --raw "docker://$image:${!tag}" > child.json
-            jq -e --arg a "$a" --arg d "sha256:$(sha256sum < child.json | cut -d' ' -f1)" --argjson s "$(stat -c %s child.json)" \
-              '.manifests[] | select(.platform.architecture == $a) | .digest == $d and .size == $s' index.json
-          done
-
-  # Oldest first, at most 100 a run; once the index is pushed, so a manifest it no longer names is untagged by then.
-  # Its children keep their own tags (<key>-<arch>, <scope>-<arch>), so no child of a tagged index goes.
-  runtime-prune:
-    needs: runtime-index
-    if: needs.runtime-index.outputs.built_amd64 == 'true' || needs.runtime-index.outputs.built_arm64 == 'true'
-    runs-on: ubuntu-26.04
-    permissions:
-      packages: write
-    steps:
-      - name: Prune untagged runtimes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OWNER: ${{ github.event.repository.owner.type == 'Organization' && 'orgs' || 'users' }}/${{ github.repository_owner }}
-        run: |
-          versions="$OWNER/packages/container/psboot-install-runtime/versions"
-          untagged="$(gh api --paginate "$versions?per_page=100" \
-            --jq '.[] | select((.metadata.container.tags // []) == []) | "\(.created_at) \(.id)"')"
-          ids="$(sort -k1,1 -k2,2n <<<"$untagged" | head -n 100 | cut -d' ' -f2)"
-          echo "$(wc -w <<<"$ids") of $(grep -c . <<<"$untagged" || :) untagged versions go"
-          for id in $ids; do
-            gh api -X DELETE "$versions/$id" --silent
-          done
-
-  # A closed pull request's runtime: its versions tagged only pr-<n> and pr-<n>-<arch> go.
-  runtime-pr-tags:
-    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-26.04
-    permissions:
-      packages: write
-    steps:
-      - name: Delete the pull request's runtime
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OWNER: ${{ github.event.repository.owner.type == 'Organization' && 'orgs' || 'users' }}/${{ github.repository_owner }}
-          PR: ${{ github.event.number }}
-        run: |
-          versions="$OWNER/packages/container/psboot-install-runtime/versions"
-          ids="$(gh api --paginate "$versions?per_page=100" --jq ".[] | (.metadata.container.tags // []) as \$t |
-            select((\$t | length) > 0 and all(\$t[]; test(\"^pr-$PR(-amd64|-arm64)?\$\"))) | .id")"
-          for id in $ids; do
-            gh api -X DELETE "$versions/$id" --silent
-          done
-          echo "$(wc -w <<<"$ids") versions of pull request $PR deleted"
-
-  # Also on a push (boot.yml, the test) and by hand: bump starts it on psboot-ps5-bump, whose runtime is main's.
   install:
-    needs: runtime-index
-    if: >-
-      github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
-      needs.runtime-index.outputs.built_amd64 == 'true'
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: install (${{ matrix.backend }})
     runs-on: ubuntu-26.04
     permissions:
@@ -257,9 +52,9 @@ jobs:
       - name: bootc install from the runtime, to btrfs on ostree or ext4 on composefs, converting an install, to a blank USB drive, or from an image store with no network
         env:
           BACKEND: ${{ matrix.backend }}
-          RUNTIME: ${{ needs.runtime-index.outputs.ref }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          RUNTIME="$(bash .github/psboot.sh runtime)"
           sudo apt-get update -qq && sudo apt-get install -y -qq btrfs-progs attr dosfstools exfatprogs >/dev/null
           # ps5-install (with its test-hooks feature's PSBOOT_INSTALL_ overrides) and psboot-ps5's tests (for boot
           # counting on the installed disk): psboot-ps5's test-<commit>, at the commit build/ps5/psboot-ps5.rev pins.
@@ -521,10 +316,8 @@ jobs:
   # by it. The smallest asahi image, main's. Also on a push (the psboot-asahi pin, the test) and by hand: bump starts
   # it on psboot-asahi-bump.
   install-asahi:
-    needs: runtime-index
-    if: >-
-      github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
-      needs.runtime-index.outputs.built_arm64 == 'true'
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: install (asahi)
     runs-on: ubuntu-26.04-arm
     permissions:
@@ -533,10 +326,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: psboot-install installs an asahi image in a Mac's free space through the arm64 runtime, and removes it
-        env:
-          RUNTIME: ${{ needs.runtime-index.outputs.ref }}
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq podman dosfstools mtools gdisk >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq podman skopeo jq dosfstools mtools gdisk >/dev/null
+          RUNTIME="$(bash .github/psboot.sh runtime)"
           # psboot-asahi's install.conf and psboot-install, psboot's psboot-install-aarch64 at the commit its
           # psboot.rev pins: psboot-asahi at the commit build/asahi/psboot-asahi.rev pins.
           read -r url rev < build/asahi/psboot-asahi.rev
@@ -556,7 +348,7 @@ jobs:
   # !cancelled(): a superseded run ends cancelled, not failed.
   boot-ok:
     if: ${{ !cancelled() }}
-    needs: [changes, runtime, runtime-index, runtime-prune, install, install-asahi]
+    needs: [changes, install, install-asahi]
     runs-on: ubuntu-26.04
     steps:
       - env:

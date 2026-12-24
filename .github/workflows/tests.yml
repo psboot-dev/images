@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: ["kernel/**", "crates/**", "Cargo.toml", "Cargo.lock", "build/ps5/psboot-ps5.rev", "build/asahi/psboot-asahi.rev", "build/family-rpm.sh", "build/family-pacman.sh", "build/family-deb.sh", "build/family-alt.sh", "build/added.sh", "build/empty-run-tmp.sh", "tests/**", ".github/workflows/tests.yml", ".github/bump-pr.sh", ".github/changes.sh", ".github/shared.sha256"]
+    paths: ["kernel/**", "build/ps5/psboot-ps5.rev", "build/asahi/psboot-asahi.rev", "build/family-rpm.sh", "build/family-pacman.sh", "build/family-deb.sh", "build/family-alt.sh", "build/added.sh", "build/empty-run-tmp.sh", "tests/**", ".github/workflows/tests.yml", ".github/bump-pr.sh", ".github/changes.sh", ".github/shared.sha256"]
   pull_request:
   workflow_dispatch:
 
@@ -22,7 +22,7 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      paths: kernel/*|crates/*|Cargo.toml|Cargo.lock|build/ps5/psboot-ps5.rev|build/family-rpm.sh|build/family-pacman.sh|build/family-deb.sh|build/family-alt.sh|build/added.sh|build/empty-run-tmp.sh|tests/*|.github/workflows/tests.yml
+      paths: kernel/*|build/ps5/psboot-ps5.rev|build/family-rpm.sh|build/family-pacman.sh|build/family-deb.sh|build/family-alt.sh|build/added.sh|build/empty-run-tmp.sh|tests/*|.github/workflows/tests.yml
 
   kernel-pin:
     needs: changes
@@ -47,15 +47,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: What the build empties in /run and /tmp and adds for /var, users and groups
         run: sudo bash tests/build-helpers-test.sh
-
-  crates:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: The crates
-        run: cargo test --workspace --locked
 
   pins:
     runs-on: ubuntu-26.04
@@ -108,7 +99,7 @@ jobs:
   # !cancelled(): a superseded run ends cancelled, not failed.
   tests-ok:
     if: ${{ !cancelled() }}
-    needs: [changes, kernel-pin, build-helpers, crates, pins]
+    needs: [changes, kernel-pin, build-helpers, pins]
     runs-on: ubuntu-26.04
     steps:
       - env:

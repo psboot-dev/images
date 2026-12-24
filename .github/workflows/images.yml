@@ -40,7 +40,7 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      paths: Containerfile|bases/*|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-ps5.spec|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/workflows/images.yml
+      paths: Containerfile|bases/*|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-ps5.spec|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/psboot.sh|.github/workflows/images.yml
 
   variants:
     needs: changes
@@ -211,21 +211,9 @@ jobs:
           variants="$(jq -c --arg b "${bases[*]}" 'map(.build_base = (.base | sub(":.*"; "") | split("/") | last |
             IN($b | split(" ")[])))' <<<"$variants")"
           echo "matrix=$(jq -c . <<<"$variants")" >> "$GITHUB_OUTPUT"
-          # The ps5 images' installer runtime (build/ps5/fetch.sh), one for the run, by digest: boot builds these
-          # sources beside this, from the same commit, and a run that pushes waits for it.
-          # shellcheck disable=SC2046 # one path per word
-          runtime="ghcr.io/$owner/psboot-install-runtime:src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && ! skopeo inspect --raw "docker://$runtime" >/dev/null 2>&1; then
-            for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/boot.yml/runs?head_sha=$GITHUB_SHA" \
-                --jq '.workflow_runs[] | select(.status != "completed") | .id'); do
-              gh run watch "$id" -R "$GITHUB_REPOSITORY" -i 30 >/dev/null || true
-            done
-          fi
-          if skopeo inspect --raw "docker://$runtime" > "$RUNNER_TEMP/runtime.json" 2>/dev/null; then
-            echo "runtime=sha256:$(sha256sum < "$RUNNER_TEMP/runtime.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::no $runtime: ps5 images are built with psboot-install-runtime:latest and not pushed"
-          fi
+          # The ps5 images' installer runtime (build/ps5/fetch.sh), one for the run.
+          runtime="$(bash .github/psboot.sh runtime)"
+          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
           jq -r '.[] | "\(.platform)-\(.name):\(.tag)  \(.base)"' <<<"$variants"
 
   bases:
@@ -289,10 +277,6 @@ jobs:
           RUNTIME: ${{ needs.variants.outputs.runtime }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          if [ "$PLATFORM" = ps5 ] && [ -z "$RUNTIME" ] && [ "$PUSH" = true ]; then
-            echo "::error::no psboot-install-runtime of this tree from boot: not pushing an image that names it by tag"
-            exit 1
-          fi
           # The kernel image may still be private.
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
@@ -338,9 +322,9 @@ jobs:
           # The image's inputs, as a label: the base and kernel images by digest, Containerfile, build/ without other
           # platforms' directories (with the .rev pins), this workflow, a ps5 image's psboot-ps5 ref and runtime, and the
           # ISO week, so the packages the build installs from the distributions' repositories reach an unchanged image
-          # weekly. Without a base or runtime digest it has none, and is built.
+          # weekly. Without a base digest it has none, and is built.
           inputs=
-          if [ -n "$base_digest" ] && { [ "$PLATFORM" != ps5 ] || [ -n "$RUNTIME" ]; }; then
+          if [ -n "$base_digest" ]; then
             others="$(jq -r --arg p "$PLATFORM" 'keys[] | select(. != $p) | ":(exclude)build/\(.)"' .github/images.json)"
             # shellcheck disable=SC2086 # one pathspec per word
             inputs="$( {
@@ -393,8 +377,7 @@ jobs:
           fi
           # psboot-ps5's rootfs.tar and the installer's runtime, in build/ps5/fetched. sudo-rs drops -E: pass by name.
           if [ "$PLATFORM" = ps5 ]; then
-            sudo env PSBOOT_PS5_REF="$PSBOOT_PS5_REF" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" RUNTIME_DIGEST="$RUNTIME" \
-              bash build/ps5/fetch.sh
+            sudo env PSBOOT_PS5_REF="$PSBOOT_PS5_REF" RUNTIME="$RUNTIME" bash build/ps5/fetch.sh
           fi
           sudo podman build \
             --build-arg BASE_IMAGE="$base" \

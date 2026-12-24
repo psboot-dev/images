@@ -3,10 +3,8 @@
 # build. psboot-ps5/: psboot-ps5's files, rootfs.tar of ghcr.io/<owner>/psboot-ps5 at the psboot-ps5 commit
 # psboot-ps5.rev pins, checked against the manifest digest on its second line (PSBOOT_PS5_REF=<ref> for another,
 # unchecked), unpacked; psboot/: its psboot.tar (psbootctl and its units, for families without psboot's package),
-# unpacked; psboot-ps5.ref: that ref. runtime: the
-# installer's runtime for `ps5-install method` (runtime/), ghcr.io/<owner>/psboot-install-runtime, the owner from
-# GITHUB_REPOSITORY=<owner>/<name> or Cargo.toml's repository; by RUNTIME_DIGEST=sha256:<hex>, its manifest's, when
-# given, else :latest.
+# unpacked; psboot-ps5.ref: that ref. runtime: the installer's runtime for `ps5-install method`, RUNTIME=<ref by its
+# digest>, else the one .github/psboot.sh names.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,9 +20,7 @@ owner="${url#https://github.com/}"
 PSBOOT_PS5_REF="${PSBOOT_PS5_REF:-ghcr.io/${owner%%/*}/psboot-ps5:${rev::12}}"
 PSBOOT_PS5_REF="${PSBOOT_PS5_REF,,}"
 
-repo="${GITHUB_REPOSITORY:-$(sed -n 's|^repository = "https://github.com/\(.*\)"$|\1|p' "$ROOT/Cargo.toml")}"
-runtime="ghcr.io/$(tr '[:upper:]' '[:lower:]' <<<"${repo%%/*}")/psboot-install-runtime"
-if [ -n "${RUNTIME_DIGEST:-}" ]; then runtime+="@$RUNTIME_DIGEST"; else runtime+=":latest"; fi
+runtime="${RUNTIME:-$(bash "$ROOT/.github/psboot.sh" runtime)}"
 
 rm -rf "$D"
 mkdir -p "$D"

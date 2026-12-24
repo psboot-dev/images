@@ -9,9 +9,9 @@ on:
     paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml", "build/ps5/psboot-ps5.rev"]
   pull_request:
     paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml", "build/ps5/psboot-ps5.rev"]
-  # After boot may have built a new runtime, partitioner a new psboot-partitioner, and images pushed new tags.
+  # After images pushed new tags.
   workflow_run:
-    workflows: [boot, images, partitioner]
+    workflows: [images]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -28,8 +28,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.event != 'pull_request' &&
-       (github.event.workflow_run.conclusion == 'success' ||
-        (github.event.workflow_run.name == 'images' && github.event.workflow_run.conclusion == 'failure')))
+       (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure'))
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -37,7 +36,6 @@ jobs:
       - name: catalog.json
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          image="ghcr.io/$owner/psboot-install-runtime"
           # images.json with a base made here (bases.yml) named by its full reference, as images.yml has it.
           json="$RUNNER_TEMP/images.json"
           jq --arg o "$owner" 'map_values(.images[]?.base |= if test("/") then . else "ghcr.io/\($o)/\(.)" end)' \
@@ -45,10 +43,6 @@ jobs:
           # A manifest's digest as the registry serves it, which a copy with --preserve-digests keeps (an OCI image
           # layout's index.json names it).
           digest() { echo "sha256:$(sha256sum < "$1" | cut -d' ' -f1)"; }
-          # The runtime, every list's, by its index's digest: the build of these sources (as images.yml takes it), else
-          # the newest.
-          # shellcheck disable=SC2046 # one path per word
-          src="src-$(cat $(find runtime crates Cargo.toml Cargo.lock -type f | sort) | sha256sum | cut -c1-12)"
           # skopeo, its answer in <file>: 1 where the registry says that the image or tag is not there (a package not
           # pushed yet answers 403 for its token). Anything else, a timeout or a 5xx, fails the job: the catalog never
           # takes an error for "not pushed".
@@ -60,19 +54,9 @@ jobs:
             echo "::error::skopeo $*: $err"
             exit 1
           }
-          runtime=
-          for t in "$src" latest; do
-            if reg runtime.json inspect --raw "docker://$image:$t"; then
-              runtime="$image@$(digest runtime.json)"
-              break
-            fi
-          done
-          [ -n "$runtime" ] || echo "::warning::no $image:latest yet: the catalog names no runtime"
-          # blivet-gui for partitioning by hand (partitioner.yml), likewise.
-          partitioner=
-          if reg partitioner.json inspect --raw "docker://ghcr.io/$owner/psboot-partitioner:latest"; then
-            partitioner="ghcr.io/$owner/psboot-partitioner@$(digest partitioner.json)"
-          fi
+          # Every list's installer runtime, and blivet-gui for partitioning by hand: psboot's.
+          runtime="$(bash .github/psboot.sh runtime)"
+          partitioner="$(bash .github/psboot.sh partitioner)"
           # The PS5 boot files the payload takes: the artifact build/ps5/psboot-ps5.rev pins, by its digest.
           { read -r p5url _; read -r p5digest; } < build/ps5/psboot-ps5.rev
           p5owner="${p5url%/*}"
