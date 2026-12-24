@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Apple Silicon Macs: what Fedora Asahi Remix adds for the hardware, from the base's repositories (EL: EPEL and
 # CentOS Hyperscale's Asahi repository; Debian: its backports). update-m1n1 makes the ESP's m1n1/boot.bin of
-# psboot-asahi's m1n1 and U-Boot and this image's device trees.
+# psboot-asahi's m1n1, U-Boot and device trees.
 
 # shellcheck disable=SC2034 # read by build.sh
 PLATFORM_FAMILIES=(rpm deb)
@@ -122,6 +122,22 @@ fedora-asahi | hyperscale)
     ;;
 esac
 
+# Displays on USB-C, off until asahi-fairydust.service is enabled: fairydust/build.sh's module for the repository's
+# kernel-16k. What it is built with goes again; an image without the module is an image all the same.
+fairydust() {
+    local before added
+    before="$(rpm -qa --qf '%{NAME}.%{ARCH}\n' | sort -u)"
+    if dnf -y --setopt=install_weak_deps=False install gcc make elfutils-libelf-devel \
+        "kernel-16k-devel-$(rpm -q --qf '%{VERSION}-%{RELEASE}' kernel-16k-core)" &&
+        /ctx/asahi/fairydust/build.sh "$KVER"; then
+        install -m 0644 /ctx/asahi/fairydust/asahi-fairydust.service /usr/lib/systemd/system/
+    else
+        echo "::warning::no fairydust module for $KVER: no displays on USB-C"
+    fi
+    mapfile -t added < <(rpm -qa --qf '%{NAME}.%{ARCH}\n' | sort -u | comm -13 <(echo "$before") - | grep -v '^gpg-pubkey')
+    [ ${#added[@]} -eq 0 ] || rpm -e "${added[@]}"
+}
+
 # psboot_asahi_files <dir> <name>...: those files of psboot-asahi's artifact at psboot-asahi.rev's commit
 # (ghcr.io/<owner>/psboot-asahi, by the manifest digest on the file's second line, each file checked against its
 # digest) in <dir>. A name with * takes the files it matches, if any.
@@ -158,17 +174,19 @@ psboot_asahi_files() {
     done
 }
 
-# psboot_asahi_boot <dir>: psboot-asahi's m1n1 and U-Boot there, and update-m1n1 set to take them.
+# psboot_asahi_boot <dir>: psboot-asahi's m1n1, U-Boot and device trees there, and update-m1n1 set to take them. A
+# psboot-asahi.rev from before its dtbs.bin: the image's own trees, without a display on USB-C.
 psboot_asahi_boot() {
-    local conf
-    psboot_asahi_files "$1" m1n1.bin u-boot-nodtb.bin
+    local conf dtbs="/usr/lib/modules/*/dtb/apple/t6*.dtb /usr/lib/modules/*/dtb/apple/t81*.dtb"
+    psboot_asahi_files "$1" m1n1.bin u-boot-nodtb.bin "dtbs.bin*"
+    [ ! -f "$1/dtbs.bin" ] || dtbs="$1/dtbs.bin"
     # The distribution's update-m1n1 names its settings file (Fedora: /etc/sysconfig).
     conf="$(grep -o '/etc/[a-z]*/update-m1n1' "$(command -v update-m1n1)" | sort -u)"
     # update-m1n1 before asahi-scripts 20261205 stores U-Boot's mtime, and gzip fails on /usr's mtime of 0.
     cat > "$conf" <<EOF
 M1N1=$1/m1n1.bin
 U_BOOT=$1/u-boot-nodtb.bin
-DTBS="/usr/lib/modules/*/dtb/apple/t6*.dtb /usr/lib/modules/*/dtb/apple/t81*.dtb"
+DTBS="$dtbs"
 export GZIP=-n
 EOF
 }
@@ -181,7 +199,7 @@ rpm_packages() {
         *) el_asahi_repo; el_asahi_mesa ;;
     esac
     # The distribution's own list of what a Mac needs (firmware updates, ALSA UCM, audio; Fedora's also Touch Bar and
-    # Mesa's driconf); it conflicts with every kernel but kernel-16k. The SIG's needs update-m1n1, which AlmaLinux's
+    # Mesa's driconf); it conflicts with every kernel but kernel-16k. The SIG's needs update-m1n1, which AlmaLinux 10.3's
     # EPEL can't install.
     case ${KERNEL:-} in
         fedora-asahi) dnf -y install asahi-platform-metapackage ;;
@@ -248,6 +266,8 @@ deb_packages() {
 
 platform_setup() {
     . /etc/os-release
+    # Before asahi-platform-metapackage, which conflicts with a kernel-devel.
+    case ${KERNEL:-} in fedora-asahi | hyperscale) fairydust ;; esac
     "${FAMILY}_packages"
     systemctl enable speakersafetyd.service
     # dracut-asahi mounts the firmware here.

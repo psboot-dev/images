@@ -221,22 +221,36 @@ CentOS Hyperscale SIG's `@centoshyperscale/asahi` copr (`/etc/yum.repos.d/hypers
 packages only. The others (Debian) take `ghcr.io/<owner>/asahi-kernel`'s `linux-asahi` .deb. The layer
 ([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
 and Debian bases) adds Asahi's userspace from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi
-repository, with its `asahi-platform-metapackage` where it installs (not AlmaLinux: no `update-m1n1`);
+repository, with its `asahi-platform-metapackage` where it installs (not AlmaLinux 10.3: no `update-m1n1`);
 Debian: `asahi-platform`, and `asahi-scripts` from backports): `dracut-asahi` (the firmware the Asahi installer put on
 the ESP; on Debian in `asahi-scripts`), `speakersafetyd`, and where they install `asahi-audio`, `tiny-dfr`,
 `asahi-battery` and `update-m1n1` (both in `asahi-scripts` on Debian). Debian's Mesa has the Asahi GPU driver
 from backports on: apt is pinned to take Mesa from there (`/etc/apt/preferences.d/psboot-asahi-mesa`), so a
 desktop installed on the image, which has no Mesa, gets it. EL takes Mesa with the driver from the Hyperscale
 copr too, where it installs (not on AlmaLinux 10.3). `update-m1n1` is set
-to make the ESP's `m1n1/boot.bin` of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
-[`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)) and the image's device trees. Nothing
-runs it on an upgrade: after one that changed the kernel or that commit, run `sudo update-m1n1` and
+to make the ESP's `m1n1/boot.bin` of psboot-asahi's m1n1, U-Boot and device trees (in `/usr/lib/psboot-asahi/`, from
+its commit in [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)). Nothing
+runs it on an upgrade: after one that changed that commit, run `sudo update-m1n1` and
 reboot. The rpm images install `psboot` (`psbootctl` and its units, enabled) from psboot's
 [COPR](https://copr.fedorainfracloud.org/coprs/eseiker/psboot/), at the release in
 [`build/psboot.copr`](build/psboot.copr) (`/etc/yum.repos.d/psboot-copr.repo`, kept enabled for
 `psboot` only), and psboot-asahi's `psboot.efi` and plugins, the Mac's psboot on the Asahi kernel, in
 `/usr/lib/psboot/`: `psboot-update.service` puts them on the ESP when they are newer than the psboot there. Not
 `psboot-images`, whose `psboot.efi` is not the Mac's.
+
+On an M1 or M2 Mac, one USB-C port can have a display with Asahi's experimental
+[fairydust](https://github.com/AsahiLinux/linux/tree/fairydust), off until it is turned on:
+
+```sh
+sudo systemctl enable --now asahi-fairydust
+```
+
+It loads fairydust's `tps6598x-core` ([`build/asahi/fairydust`](build/asahi/fairydust), built for the image's
+`kernel-16k`; not in the Debian images) in place of the kernel's at every start, and what is on the USB-C ports is
+disconnected for a moment. It stays on over `bootc upgrade`; `systemctl disable` and a reboot turn it off. The
+`boot.bin` on the ESP must have psboot-asahi's device trees with the display ("Update psboot…" or the image's
+`update-m1n1` brings them); with others the service does nothing. On a system with a writable `/usr`, dkms can build
+the same directory.
 
 psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
 list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but with no ESP of its own: on bootc's
@@ -293,7 +307,7 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 | psboot-ps5's `rootfs.tar` (psboot, `psboot-ps5`, `ps5-install`, their units) and `psboot.tar` (`psbootctl`, its units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
 | `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s, and the `psboot` package's (rpm bases) or `psboot.tar`'s |
 | `asahi-kernel` image | GPL-2.0-only |
-| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT), U-Boot (GPL-2.0) and psboot (rpm bases: as `rootfs.tar`), with the `psboot` package (Apache-2.0, MIT (musl), MPL-2.0 (Rust crates)) |
+| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT), U-Boot (GPL-2.0) and psboot (rpm bases: as `rootfs.tar`), fairydust's `tps6598x-core` (GPL-2.0), with the `psboot` package (Apache-2.0, MIT (musl), MPL-2.0 (Rust crates)) |
 
 The kernel source is named by the kernel image's labels: this repository at `org.opencontainers.image.revision`,
 psboot-ps5 at `dev.psboot.images.psboot-ps5` (its `kernel/`), and the upstream commits
