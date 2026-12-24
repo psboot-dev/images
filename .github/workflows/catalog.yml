@@ -142,13 +142,13 @@ jobs:
             and all(.platforms[]; .method == "bootc" and ((.images // []) + (.per_release // []) | all(.image | type == "string")))' \
             site/catalog.json > /dev/null || { echo "::error::catalog.json is not a version 3 catalog"; exit 1; }
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         with:
           path: site/
 
   deploy:
     needs: build
-    if: github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

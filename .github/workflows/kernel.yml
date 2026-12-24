@@ -155,6 +155,10 @@ jobs:
           EXPERIMENT: ${{ inputs.tag }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          # latest and the kernel versions are main's; images refuses the same tags.
+          case $EXPERIMENT in
+            latest | [0-9]*) echo "::error::tag must not be latest or begin with a digit"; exit 1 ;;
+          esac
           echo "$GITHUB_TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
