@@ -238,6 +238,19 @@ reboot. The rpm images install `psboot` (`psbootctl` and its units, enabled) fro
 `/usr/lib/psboot/`: `psboot-update.service` puts them on the ESP when they are newer than the psboot there. Not
 `psboot-images`, whose `psboot.efi` is not the Mac's.
 
+On an M1 or M2 Mac, one USB-C port can have a display with Asahi's experimental
+[fairydust](https://github.com/AsahiLinux/linux/tree/fairydust), off until it is turned on:
+
+```sh
+sudo systemctl enable --now asahi-fairydust
+```
+
+It loads fairydust's `tps6598x-core` ([`build/asahi/fairydust`](build/asahi/fairydust), built for the image's
+`kernel-16k`; not in the Debian images) in place of the kernel's at every start, and what is on the USB-C ports is
+disconnected for a moment. `systemctl disable` and a reboot turn it off. The device trees must have the display too:
+psboot-asahi's `boot.bin` does ("Update psboot…" brings it), `update-m1n1`'s, with the kernel's trees, does not. On
+a system with a writable `/usr`, dkms can build the same directory.
+
 psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
 list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but with no ESP of its own: on bootc's
 ostree backend the root's boot entry is in its own `/boot`, with `root=UUID=<its file system's UUID>` and the image's kernel
@@ -293,7 +306,7 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 | psboot-ps5's `rootfs.tar` (psboot, `psboot-ps5`, `ps5-install`, their units) and `psboot.tar` (`psbootctl`, its units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
 | `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s, and the `psboot` package's (rpm bases) or `psboot.tar`'s |
 | `asahi-kernel` image | GPL-2.0-only |
-| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT), U-Boot (GPL-2.0) and psboot (rpm bases: as `rootfs.tar`), with the `psboot` package (Apache-2.0, MIT (musl), MPL-2.0 (Rust crates)) |
+| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT), U-Boot (GPL-2.0) and psboot (rpm bases: as `rootfs.tar`), fairydust's `tps6598x-core` (GPL-2.0), with the `psboot` package (Apache-2.0, MIT (musl), MPL-2.0 (Rust crates)) |
 
 The kernel source is named by the kernel image's labels: this repository at `org.opencontainers.image.revision`,
 psboot-ps5 at `dev.psboot.images.psboot-ps5` (its `kernel/`), and the upstream commits

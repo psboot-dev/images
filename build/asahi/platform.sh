@@ -122,6 +122,22 @@ fedora-asahi | hyperscale)
     ;;
 esac
 
+# Displays on USB-C, off until asahi-fairydust.service is enabled: fairydust/build.sh's module for the repository's
+# kernel-16k. What it is built with goes again; an image without the module is an image all the same.
+fairydust() {
+    local before added
+    before="$(rpm -qa --qf '%{NAME}.%{ARCH}\n' | sort -u)"
+    if dnf -y --setopt=install_weak_deps=False install gcc make elfutils-libelf-devel \
+        "kernel-16k-devel-$(rpm -q --qf '%{VERSION}-%{RELEASE}' kernel-16k-core)" &&
+        /ctx/asahi/fairydust/build.sh "$KVER"; then
+        install -m 0644 /ctx/asahi/fairydust/asahi-fairydust.service /usr/lib/systemd/system/
+    else
+        echo "::warning::no fairydust module for $KVER: no displays on USB-C"
+    fi
+    mapfile -t added < <(rpm -qa --qf '%{NAME}.%{ARCH}\n' | sort -u | comm -13 <(echo "$before") - | grep -v '^gpg-pubkey')
+    [ ${#added[@]} -eq 0 ] || rpm -e "${added[@]}"
+}
+
 # psboot_asahi_files <dir> <name>...: those files of psboot-asahi's artifact at psboot-asahi.rev's commit
 # (ghcr.io/<owner>/psboot-asahi, by the manifest digest on the file's second line, each file checked against its
 # digest) in <dir>. A name with * takes the files it matches, if any.
@@ -248,6 +264,8 @@ deb_packages() {
 
 platform_setup() {
     . /etc/os-release
+    # Before asahi-platform-metapackage, which conflicts with a kernel-devel.
+    case ${KERNEL:-} in fedora-asahi | hyperscale) fairydust ;; esac
     "${FAMILY}_packages"
     systemctl enable speakersafetyd.service
     # dracut-asahi mounts the firmware here.

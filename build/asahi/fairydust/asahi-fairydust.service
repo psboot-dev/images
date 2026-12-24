@@ -1,0 +1,16 @@
+[Unit]
+Description=Displays on USB-C (Asahi's fairydust)
+ConditionPathExists=/usr/lib/modules/%v/fairydust/tps6598x-core
+# In psboot-asahi's device trees, for the port that has one.
+ConditionPathExistsGlob=/proc/device-tree/soc*/i2c@*/usb-pd@*/connector/displayport
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+# What is on the USB-C ports is gone until tps6598x is back; with the kernel's own core if this one does not load.
+ExecStart=-/sbin/modprobe -r tps6598x
+ExecStart=-/sbin/insmod /usr/lib/modules/%v/fairydust/tps6598x-core
+ExecStart=/sbin/modprobe tps6598x
+
+[Install]
+WantedBy=multi-user.target
