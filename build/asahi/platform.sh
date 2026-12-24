@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Apple Silicon Macs: what Fedora Asahi Remix adds for the hardware, from the base's repositories (EL: EPEL and
 # CentOS Hyperscale's Asahi repository; Debian: its backports). update-m1n1 makes the ESP's m1n1/boot.bin of
-# psboot-asahi's m1n1 and U-Boot and this image's device trees.
+# psboot-asahi's m1n1, U-Boot and device trees.
 
 # shellcheck disable=SC2034 # read by build.sh
 PLATFORM_FAMILIES=(rpm deb)
@@ -174,17 +174,19 @@ psboot_asahi_files() {
     done
 }
 
-# psboot_asahi_boot <dir>: psboot-asahi's m1n1 and U-Boot there, and update-m1n1 set to take them.
+# psboot_asahi_boot <dir>: psboot-asahi's m1n1, U-Boot and device trees there, and update-m1n1 set to take them. A
+# psboot-asahi.rev from before its dtbs.bin: the image's own trees, without a display on USB-C.
 psboot_asahi_boot() {
-    local conf
-    psboot_asahi_files "$1" m1n1.bin u-boot-nodtb.bin
+    local conf dtbs="/usr/lib/modules/*/dtb/apple/t6*.dtb /usr/lib/modules/*/dtb/apple/t81*.dtb"
+    psboot_asahi_files "$1" m1n1.bin u-boot-nodtb.bin "dtbs.bin*"
+    [ ! -f "$1/dtbs.bin" ] || dtbs="$1/dtbs.bin"
     # The distribution's update-m1n1 names its settings file (Fedora: /etc/sysconfig).
     conf="$(grep -o '/etc/[a-z]*/update-m1n1' "$(command -v update-m1n1)" | sort -u)"
     # update-m1n1 before asahi-scripts 20261205 stores U-Boot's mtime, and gzip fails on /usr's mtime of 0.
     cat > "$conf" <<EOF
 M1N1=$1/m1n1.bin
 U_BOOT=$1/u-boot-nodtb.bin
-DTBS="/usr/lib/modules/*/dtb/apple/t6*.dtb /usr/lib/modules/*/dtb/apple/t81*.dtb"
+DTBS="$dtbs"
 export GZIP=-n
 EOF
 }

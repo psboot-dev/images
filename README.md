@@ -228,9 +228,9 @@ the ESP; on Debian in `asahi-scripts`), `speakersafetyd`, and where they install
 from backports on: apt is pinned to take Mesa from there (`/etc/apt/preferences.d/psboot-asahi-mesa`), so a
 desktop installed on the image, which has no Mesa, gets it. EL takes Mesa with the driver from the Hyperscale
 copr too, where it installs (not on AlmaLinux 10.3). `update-m1n1` is set
-to make the ESP's `m1n1/boot.bin` of psboot-asahi's m1n1 and U-Boot (in `/usr/lib/psboot-asahi/`, from its commit in
-[`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)) and the image's device trees. Nothing
-runs it on an upgrade: after one that changed the kernel or that commit, run `sudo update-m1n1` and
+to make the ESP's `m1n1/boot.bin` of psboot-asahi's m1n1, U-Boot and device trees (in `/usr/lib/psboot-asahi/`, from
+its commit in [`build/asahi/psboot-asahi.rev`](build/asahi/psboot-asahi.rev)). Nothing
+runs it on an upgrade: after one that changed that commit, run `sudo update-m1n1` and
 reboot. The rpm images install `psboot` (`psbootctl` and its units, enabled) from psboot's
 [COPR](https://copr.fedorainfracloud.org/coprs/eseiker/psboot/), at the release in
 [`build/psboot.copr`](build/psboot.copr) (`/etc/yum.repos.d/psboot-copr.repo`, kept enabled for
@@ -247,9 +247,10 @@ sudo systemctl enable --now asahi-fairydust
 
 It loads fairydust's `tps6598x-core` ([`build/asahi/fairydust`](build/asahi/fairydust), built for the image's
 `kernel-16k`; not in the Debian images) in place of the kernel's at every start, and what is on the USB-C ports is
-disconnected for a moment. `systemctl disable` and a reboot turn it off. The device trees must have the display too:
-psboot-asahi's `boot.bin` does ("Update psboot…" brings it), `update-m1n1`'s, with the kernel's trees, does not. On
-a system with a writable `/usr`, dkms can build the same directory.
+disconnected for a moment. It stays on over `bootc upgrade`; `systemctl disable` and a reboot turn it off. The
+`boot.bin` on the ESP must have psboot-asahi's device trees with the display ("Update psboot…" or the image's
+`update-m1n1` brings them); with others the service does nothing. On a system with a writable `/usr`, dkms can build
+the same directory.
 
 psboot's installer puts an `asahi` image on a root partition it makes in the Mac's free space, with the `asahi`
 list's `runtime` (its index's arm64 manifest) and its method, as on the PS5 but with no ESP of its own: on bootc's
