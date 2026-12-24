@@ -221,7 +221,7 @@ CentOS Hyperscale SIG's `@centoshyperscale/asahi` copr (`/etc/yum.repos.d/hypers
 packages only. The others (Debian) take `ghcr.io/<owner>/asahi-kernel`'s `linux-asahi` .deb. The layer
 ([`build/asahi/platform.sh`](build/asahi/platform.sh), Fedora, EL
 and Debian bases) adds Asahi's userspace from the base's repositories (EL: EPEL and CentOS Hyperscale's Asahi
-repository, with its `asahi-platform-metapackage` where it installs (not AlmaLinux: no `update-m1n1`);
+repository, with its `asahi-platform-metapackage` where it installs (not AlmaLinux 10.3: no `update-m1n1`);
 Debian: `asahi-platform`, and `asahi-scripts` from backports): `dracut-asahi` (the firmware the Asahi installer put on
 the ESP; on Debian in `asahi-scripts`), `speakersafetyd`, and where they install `asahi-audio`, `tiny-dfr`,
 `asahi-battery` and `update-m1n1` (both in `asahi-scripts` on Debian). Debian's Mesa has the Asahi GPU driver

@@ -199,7 +199,7 @@ rpm_packages() {
         *) el_asahi_repo; el_asahi_mesa ;;
     esac
     # The distribution's own list of what a Mac needs (firmware updates, ALSA UCM, audio; Fedora's also Touch Bar and
-    # Mesa's driconf); it conflicts with every kernel but kernel-16k. The SIG's needs update-m1n1, which AlmaLinux's
+    # Mesa's driconf); it conflicts with every kernel but kernel-16k. The SIG's needs update-m1n1, which AlmaLinux 10.3's
     # EPEL can't install.
     case ${KERNEL:-} in
         fedora-asahi) dnf -y install asahi-platform-metapackage ;;
