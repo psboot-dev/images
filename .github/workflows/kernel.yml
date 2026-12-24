@@ -11,10 +11,6 @@ on:
     branches: [main]
     paths:
       - "kernel/**"
-      - "crates/**"
-      - "runtime/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
       - ".github/workflows/kernel.yml"
       - "Containerfile"
       - "build/**"

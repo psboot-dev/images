@@ -37,9 +37,7 @@ An installed system moves to another image or release with
 An image whose inputs (its base's and kernel image's digests, `Containerfile`, `build/` with the psboot-ps5 and
 psboot-asahi pins, the images workflow, the ps5 images' runtime, and the ISO week, for the packages the build installs
 from the distribution's repositories) are those in the `dev.psboot.images.inputs` label of the signed image it would
-replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds nothing new. The runtime is
-built again when upstream pushes a new `rust` or `fedora-minimal` image under the tag in
-[`runtime/Containerfile`](runtime/Containerfile), and every ps5 image with it.
+replace is not built or pushed again, so it keeps its digest and `bootc upgrade` finds nothing new.
 
 CI signs every pushed digest with cosign (keyless; the `.sig` tag format, the one containers/image
 reads). The images carry no policy that checks it.
@@ -105,10 +103,10 @@ reader needs; nothing is put together from names. `version` is 3 (a reader of an
 
 - `method`: how the list installs. `bootc` (an image installed by bootc) is the only one so far; a list of
   raw disk images would be `disk`, one of root file systems (from kiwi or distrobuilder recipes) `rootfs`;
-- `runtime`: the installer's runtime, `ghcr.io/<owner>/psboot-install-runtime` by the digest of its index (amd64
-  and arm64), in which the installer runs the method; none before it is pushed;
-- `partitioner`: [`partitioner/`](partitioner), blivet-gui on a bare screen for partitioning by hand,
-  `ghcr.io/<owner>/psboot-partitioner` likewise;
+- `runtime`: psboot's installer runtime, `ghcr.io/<owner>/psboot-install-runtime` by the digest of its index (amd64
+  and arm64), in which the installer runs the method;
+- `partitioner`: psboot's `ghcr.io/<owner>/psboot-partitioner` likewise, blivet-gui on a bare screen for partitioning
+  by hand;
 - `images`: each entry of `.github/images.json` with its `image` (`ghcr.io/<owner>/<platform>-<name>:<tag>`),
   `tag`, `digest` and `aliases` (those of its image's tags now the same manifest, version-sorted);
 - `per_release`: each entry with its `image` at `latest` (the newest release) and `releases`: the release tags
@@ -131,12 +129,12 @@ The details are in each workflow. The tags that installed systems follow are pus
   main, on pull requests (no push), by hand.
 - [`bases`](.github/workflows/bases.yml): the bases made here; run by images on main, on pull requests (no push), by
   hand.
-- [`boot`](.github/workflows/boot.yml): `psboot-install-runtime` and the installs through it; after kernel on main,
-  on pull requests, by hand.
-- [`catalog`](.github/workflows/catalog.yml): the catalog and its page; after boot and images on main, on changes to
-  their files, by hand.
-- [`tests`](.github/workflows/tests.yml): the kernel pin per package family, the build helpers, `cargo test`, the
-  pins, and that `.github/bump-pr.sh` and `.github/changes.sh`, the same in psboot's four repositories, are those
+- [`boot`](.github/workflows/boot.yml): installs through psboot's installer runtime; on pull requests, on changes to
+  its files on main, by hand.
+- [`catalog`](.github/workflows/catalog.yml): the catalog and its page; after images on main, on changes to its
+  files, by hand.
+- [`tests`](.github/workflows/tests.yml): the kernel pin per package family, the build helpers, the pins,
+  and that `.github/bump-pr.sh` and `.github/changes.sh`, the same in psboot's four repositories, are those
   `.github/shared.sha256` names; on pull requests and pushes to main.
 - [`bump`](.github/workflows/bump.yml): the pull requests that move the psboot-ps5, psboot-asahi and psboot pins;
   daily, by hand.
@@ -197,10 +195,8 @@ How these behave at boot (boot counting, reboots, the menu, `cmdline.txt`) is in
 [psboot-ps5](https://github.com/psboot-dev/psboot-ps5).
 
 Every root (ext4, btrfs or xfs, on bootc's ostree or composefs backend) is made, and converted in place, by
-`ghcr.io/<owner>/psboot-install-runtime`: [`runtime/`](runtime) with this repository's method
-([`crates/bootc-method`](crates/bootc-method)), which psboot-ps5's `ps5-install` runs by the method contract (3, at
-`/usr/libexec/psboot-install/method`) in psboot's
-[`docs/contracts.md`](https://github.com/psboot-dev/psboot/blob/main/docs/contracts.md); the method knows bootc,
+psboot's `ghcr.io/<owner>/psboot-install-runtime`, whose method psboot-ps5's `ps5-install` runs by the method contract
+in psboot's [`docs/contracts.md`](https://github.com/psboot-dev/psboot/blob/main/docs/contracts.md); the method knows bootc,
 `ps5-install` the PS5's drives. The method installs from the registry or, given `--source oci:DIR`, from an OCI image
 layout with that one image (`skopeo copy --preserve-digests docker://<image>@<digest> oci:DIR`, by the digest the
 catalog names), fetching nothing. An installed root follows the image and tag it was installed from, from either, and
