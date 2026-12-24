@@ -70,6 +70,10 @@ jobs:
           KERNEL_EVENT: ${{ github.event.workflow_run.event }}
           KERNEL_RUN: ${{ github.event.workflow_run.id }}
         run: |
+          # An experiment's tag never names a published image: latest, a release (10-kitten, stable-44) or a date.
+          case $KERNEL_TAG in
+            latest | [0-9]*) echo "::error::kernel_tag must not be latest or begin with a digit"; exit 1 ;;
+          esac
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           # The free plan has 20 runners for all the repositories. 15 at most go to the images, so another run does
           # not wait behind them; a pull request shares those with the other pull requests whose CI is running now.
