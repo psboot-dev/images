@@ -149,8 +149,8 @@ jobs:
             exit 0
           fi
           if [ "$BACKEND" = offline ]; then
-            # The image and the runtime stored by `ps5-install store`, by the digests a catalog gives them, on an
-            # exFAT loop disk standing in for a USB drive, while the network is up, and with them the PS5's kernel
+            # The image and the runtime stored by `ps5-install store` on an exFAT loop disk standing in for a USB
+            # drive, while the network is up, and with them the PS5's kernel
             # bundle, which the image needs (its kernel is Fedora's); then ps5-install auto, as stage-1 runs it, in
             # a network namespace with only lo, down: it finds them there and installs on a blank USB drive, btrfs
             # on ostree, then ext4 on composefs with a data partition, each root following the registry's image
@@ -159,24 +159,18 @@ jobs:
           W="$(mktemp -d)"
           mkdir "$W/m" "$W/skopeo"
           digest="sha256:$(skopeo inspect --raw "docker://$IMAGE" </dev/null | sha256sum | cut -d' ' -f1)"
-          # The ps5 list as catalog.yml writes it, the image and the runtime by their digests.
-          jq -n --arg image "$IMAGE" --arg tag "${IMAGE##*:}" --arg digest "$digest" --arg runtime "$RUNTIME" \
-              '{version: 3, platforms: {ps5: {method: "bootc", runtime: $runtime, images: [
-                  {name: "test", base: "quay.io/fedora/fedora-bootc:45", image: $image, tag: $tag, digest: $digest}]}}}' \
-              >"$W/catalog.json"
           truncate -s 16G "$W/store.img"
           store="$(losetup --show -f "$W/store.img")"
           mkfs.exfat -L store "$store" >/dev/null
-          PSBOOT_INSTALL_CATALOG="$W/catalog.json" "$BIN" store "$IMAGE" --to "$store" </dev/null
+          PSBOOT_INSTALL_RUNTIME="$RUNTIME" "$BIN" store "$IMAGE" --to "$store" </dev/null
           mount -o ro "$store" "$W/m"
           find "$W/m/psboot/images" -type f -printf '%s %P\n' | sort -k2
-          # What skopeo writes for the same digests, file for file, and the catalog beside the image's alone.
+          # What skopeo writes for the same digests, file for file, and the image named by its reference.
           layouts=0
           for l in "$W"/m/psboot/images/*/; do
               l="${l%/}"
               case "${l##*/}" in
               runtime-*)
-                  [ ! -e "$l/catalog.json" ]
                   # By its index's digest: the index, this machine's manifest and its layer, each the bytes its digest
                   # names, and the index as the registry has it.
                   blob() { echo "$l/blobs/sha256/${1#sha256:}"; }
@@ -190,7 +184,6 @@ jobs:
                   continue
                   ;;
               kernel-*)
-                  [ ! -e "$l/catalog.json" ]
                   # The kernel bundle, by its reference, under its manifest's digest: each blob the bytes its name
                   # says.
                   jq -e '.manifests[0].annotations["org.opencontainers.image.ref.name"] | endswith("/psboot-ps5-platform:latest")' \
@@ -203,11 +196,13 @@ jobs:
                   ;;
               *)
                   ref="${IMAGE%:*}@$digest"
-                  cmp "$W/catalog.json" "$l/catalog.json"
+                  jq -e --arg image "$IMAGE" --arg digest "$digest" '.manifests | length == 1 and
+                      (.[0] | .digest == $digest and .annotations["org.opencontainers.image.ref.name"] == $image)' \
+                      "$l/index.json" >/dev/null
                   ;;
               esac
               skopeo copy -q --preserve-digests "docker://$ref" "oci:$W/skopeo/${l##*/}" </dev/null
-              diff -r -x catalog.json "$l" "$W/skopeo/${l##*/}"
+              diff -r -x index.json "$l" "$W/skopeo/${l##*/}"
               layouts=$((layouts + 1))
           done
           [ "$layouts" = 3 ]
@@ -215,9 +210,9 @@ jobs:
           rm -rf "$W/skopeo"
           # Its live files, for psboot's Try Linux…, made from the layers stored: the kernel, the modules the live
           # /init loads, the root as squashfs.
-          PSBOOT_INSTALL_CATALOG="$W/catalog.json" "$BIN" store "$IMAGE" --to "$store" --live </dev/null
+          PSBOOT_INSTALL_RUNTIME="$RUNTIME" "$BIN" store "$IMAGE" --to "$store" --live </dev/null
           mount -o ro "$store" "$W/m"
-          live="$(echo "$W"/m/psboot/images/test-*/live)"
+          live="$(echo "$W"/m/psboot/images/*-"${digest:7:12}"/live)"
           ls -l "$live"
           cat "$live/live.txt"
           grep -qx "digest=$digest" "$live/live.txt"
@@ -329,20 +324,19 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq podman skopeo jq dosfstools mtools gdisk >/dev/null
           RUNTIME="$(bash .github/psboot.sh runtime)"
-          # psboot-asahi's install.conf and psboot-install, psboot's psboot-install-aarch64 at the commit its
-          # psboot.rev pins: psboot-asahi at the commit build/asahi/psboot-asahi.rev pins.
+          # psboot's psboot-install-aarch64 at the commit psboot-asahi's psboot.rev pins, psboot-asahi at the commit
+          # build/asahi/psboot-asahi.rev pins.
           read -r url rev < build/asahi/psboot-asahi.rev
           owner="$(cut -d/ -f4 <<<"$url" | tr '[:upper:]' '[:lower:]')"
-          mkdir -p work/psboot-asahi work/psboot
-          git -C work/psboot-asahi init -q
+          mkdir -p work/psboot
+          git init -q work/psboot-asahi
           git -C work/psboot-asahi fetch -q --depth 1 "$url" "$rev"
-          git -C work/psboot-asahi show FETCH_HEAD:install.conf > work/psboot-asahi/install.conf
           psboot="ghcr.io/$owner/psboot:$(git -C work/psboot-asahi show FETCH_HEAD:psboot.rev | cut -c1-12)"
           sudo podman artifact pull "$psboot"
           sudo podman artifact extract --title psboot-install-aarch64 "$psboot" work/psboot/psboot-install
           # An artifact's files keep no mode.
           sudo chmod 0755 work/psboot/psboot-install
-          sudo bash tests/asahi-install-test.sh work/psboot/psboot-install work/psboot-asahi/install.conf "$RUNTIME" \
+          sudo bash tests/asahi-install-test.sh work/psboot/psboot-install "$RUNTIME" \
             "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/asahi-almalinux-base:10"
 
   # !cancelled(): a superseded run ends cancelled, not failed.

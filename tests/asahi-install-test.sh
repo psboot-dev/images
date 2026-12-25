@@ -2,7 +2,7 @@
 # An asahi image installed by psboot's installer for the Macs, psboot-install, as psboot's "Install Linux…" runs it:
 # on a loop disk that stands in for a Mac's (4096-byte sectors; the iBoot system container, macOS's APFS container,
 # psboot's ESP with its files, free space, the system recovery last), target=free makes the root's partition in the
-# free space, the recovery one slot up, and installs ext4 on ostree there through the list's runtime. The table, the
+# free space, the recovery one slot up, and installs ext4 on ostree there through the runtime. The table, the
 # kernel's partitions, every other byte of the disk and the ESP's files are checked; the root gets its file system
 # and label, a boot entry in its /boot with root=UUID=, the ESP on /boot/efi and the image's kernel, and follows the
 # registry's image.
@@ -10,12 +10,11 @@
 # which keeps its boot files on psboot's ESP, is refused with nothing written while the settings name no ESP; with
 # esp= it makes the one partition, its entry and kernel go on that ESP beside psboot's files, which stay byte for
 # byte, a second one is refused there, and `remove --esp` leaves the ESP's files and the table as they were.
-# Usage: sudo tests/asahi-install-test.sh <psboot-install> <install.conf> <runtime: ghcr.io/<owner>/psboot-install-runtime@sha256:...> <image>
+# Usage: sudo tests/asahi-install-test.sh <psboot-install> <runtime: ghcr.io/<owner>/psboot-install-runtime@sha256:...> <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
-CONF="$(realpath "$2")"
-RUNTIME="$3"
-IMAGE="$4"
+RUNTIME="$2"
+IMAGE="$3"
 LABEL=asahiroot
 NAME="psboot:$LABEL"
 SIZE_GIB=16
@@ -38,6 +37,8 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$W/m"
+CONF="$W/install.conf"
+: >"$CONF"
 
 # A Mac's disk as the Asahi installer leaves it with psboot's ESP: the partitions back to back from LBA 6, the ESP
 # ending off a MiB, the recovery's container in the last 64 MiB, the free space between them.
