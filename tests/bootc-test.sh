@@ -113,7 +113,7 @@ if [ "$BACKEND" = convert-usb ]; then
         [ "$(blkid -p -o value -s TYPE "${LOOP}p2")" = ext4 ]
         mount "${LOOP}p2" "$W/m"
         ls "$W/m"
-        [ -d "$W/m/composefs" ] && [ -d "$W/m/ps5-ostree/ostree/deploy" ] && [ ! -e "$W/m/ostree/deploy" ]
+        [ -d "$W/m/composefs" ] && [ -d "$W/m/.convert-old-ostree/ostree/deploy" ] && [ ! -e "$W/m/ostree/deploy" ]
         [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
         grep -q '^ps5test:' "$(echo "$W"/m/state/deploy/*/etc)/passwd"
         umount "$W/m"
@@ -134,7 +134,7 @@ if [ "$BACKEND" = convert-usb ]; then
     check
     "$BIN" method convert --target usb --rollback --yes
     mount "${LOOP}p2" "$W/m"
-    [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/ps5-ostree" ]
+    [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/.convert-old-ostree" ]
     umount "$W/m"
     mount -o ro "${LOOP}p1" "$W/m"
     if grep -qs composefs "$W"/m/loader/entries/*.conf; then exit 1; fi
@@ -143,7 +143,7 @@ if [ "$BACKEND" = convert-usb ]; then
     check
     "$BIN" method convert --target usb --finish --yes
     mount "${LOOP}p2" "$W/m"
-    [ ! -e "$W/m/ps5-ostree" ] && [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
+    [ ! -e "$W/m/.convert-old-ostree" ] && [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
     umount "$W/m"
     [ ! -e /run/psboot-install-runtime ]
     echo "=== USB drive conversion ok ==="
@@ -191,7 +191,7 @@ if [ "$BACKEND" = convert ]; then
         [ "$(blkid -p -o value -s TYPE "${LOOP}p2")" = vfat ]
         mount "${LOOP}p1" "$W/m"
         ls "$W/m"
-        [ -d "$W/m/composefs" ] && [ -d "$W/m/ps5-ostree/ostree/deploy" ] && [ ! -e "$W/m/ostree/deploy" ]
+        [ -d "$W/m/composefs" ] && [ -d "$W/m/.convert-old-ostree/ostree/deploy" ] && [ ! -e "$W/m/ostree/deploy" ]
         [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
         etc="$(echo "$W"/m/state/deploy/*/etc)"
         grep -q '^ps5test:' "$etc/passwd"
@@ -210,7 +210,7 @@ if [ "$BACKEND" = convert ]; then
     check
     "$BIN" method convert --target m2 --rollback --yes
     mount "${LOOP}p1" "$W/m"
-    [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/ps5-ostree" ]
+    [ -d "$W/m/ostree/deploy/default/var/home/ps5test" ] && [ ! -e "$W/m/state" ] && [ ! -e "$W/m/.convert-old-ostree" ]
     # The old install's entry, from the ext4 it was, finds it on btrfs.
     root_is "${LOOP}p1" "$(cat "$W"/m/boot/loader/entries/*.conf)"
     umount "$W/m"
@@ -227,7 +227,7 @@ if [ "$BACKEND" = convert ]; then
     check
     "$BIN" method convert --target m2 --finish --yes
     mount "${LOOP}p1" "$W/m"
-    [ ! -e "$W/m/ps5-ostree" ] && [ ! -e "$W/m/ext2_saved" ]
+    [ ! -e "$W/m/.convert-old-ostree" ] && [ ! -e "$W/m/ext2_saved" ]
     [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
     cat "$W"/m/state/deploy/*/*.origin
     umount "$W/m"
@@ -235,7 +235,7 @@ if [ "$BACKEND" = convert ]; then
     if "$BIN" method convert --target m2 --filesystem ext4 --yes; then exit 1; fi
     on_ostree() {
         mount "${LOOP}p1" "$W/m"
-        [ -d "$W/m/ps5-composefs/composefs" ] && [ ! -e "$W/m/composefs" ]
+        [ -d "$W/m/.convert-old-composefs/composefs" ] && [ ! -e "$W/m/composefs" ]
         [ "$(cat "$W/m/ostree/deploy/default/var/home/ps5test/file")" = kept ]
         grep -q '^ps5test:' "$W"/m/ostree/deploy/default/deploy/*.0/etc/passwd
         entry="$(cat "$W"/m/boot/loader/entries/*.conf)"
@@ -248,7 +248,7 @@ if [ "$BACKEND" = convert ]; then
     # ostree's deployments are immutable: rollback has to unlock them.
     "$BIN" method convert --target m2 --rollback --yes
     mount "${LOOP}p1" "$W/m"
-    [ -d "$W/m/composefs" ] && [ ! -e "$W/m/ostree" ] && [ ! -e "$W/m/ps5-composefs" ]
+    [ -d "$W/m/composefs" ] && [ ! -e "$W/m/ostree" ] && [ ! -e "$W/m/.convert-old-composefs" ]
     [ "$(cat "$W/m/state/os/default/var/home/ps5test/file")" = kept ]
     umount "$W/m"
     mount -o ro "${LOOP}p2" "$W/m"
@@ -258,7 +258,7 @@ if [ "$BACKEND" = convert ]; then
     on_ostree
     "$BIN" method convert --target m2 --finish --yes
     mount "${LOOP}p1" "$W/m"
-    [ ! -e "$W/m/ps5-composefs" ]
+    [ ! -e "$W/m/.convert-old-composefs" ]
     umount "$W/m"
     mount -o ro "${LOOP}p2" "$W/m"
     if grep -qs composefs "$W"/m/loader/entries/*.conf; then exit 1; fi
