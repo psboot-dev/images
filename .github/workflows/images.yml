@@ -40,7 +40,7 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      paths: Containerfile|bases/*|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-ps5.spec|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/psboot.sh|.github/workflows/images.yml
+      paths: Containerfile|bases/*|build/*|kernel/pacman.sh|kernel/deb.sh|kernel/rpm.sh|kernel/package.sh|kernel/kernel-ps5.spec|kernel/kernel-image-ps5.spec|kernel/Containerfile.repack|.github/images.json|.github/psboot.sh|.github/again.sh|.github/workflows/images.yml
 
   variants:
     needs: changes
@@ -368,6 +368,7 @@ jobs:
             sudo podman build --target "${name%-bootc}" -t localhost/base "$(dirname "$dir")"
             base=localhost/base
           fi
+          [ "$base" = localhost/base ] || bash .github/again.sh pull -q "$base"
           # kernel.yml packages only on main: a pull request repacks with this tree's kernel/ scripts.
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$kernel" != localhost/no-kernel ]; then
             family="$(sudo podman run --rm -v "$PWD/build/family.sh:/family.sh:ro" "$base" sh /family.sh)"
@@ -492,7 +493,7 @@ jobs:
           digests=()
           for t in "${tags[@]}"; do
             [ "$t" = latest ] || sudo podman tag "$IMAGE:latest" "$IMAGE:$t"
-            sudo podman push --digestfile "$RUNNER_TEMP/digest" "$IMAGE:$t"
+            bash .github/again.sh push --digestfile "$RUNNER_TEMP/digest" "$IMAGE:$t"
             digests+=("$(cat "$RUNNER_TEMP/digest")")
           done
           echo "digest=${digests[0]}" >> "$GITHUB_OUTPUT"
