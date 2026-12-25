@@ -1,8 +1,8 @@
 #!/bin/bash
-# An asahi image installed by psboot's installer for the Macs, psboot-install, as psboot's "Install Linux…" runs it:
+# An asahi image installed by psboot's installer for the Macs, psboot-install, as psboot's "Install from bootc" runs it:
 # on a loop disk that stands in for a Mac's (4096-byte sectors; the iBoot system container, macOS's APFS container,
 # psboot's ESP with its files, free space, the system recovery last), target=free makes the root's partition in the
-# free space, the recovery one slot up, and installs ext4 on ostree there through the list's runtime. The table, the
+# free space, the recovery one slot up, and installs ext4 on ostree there through the runtime. The table, the
 # kernel's partitions, every other byte of the disk and the ESP's files are checked; the root gets its file system
 # and label, a boot entry in its /boot with root=UUID=, the ESP on /boot/efi and the image's kernel, and follows the
 # registry's image.
@@ -10,12 +10,11 @@
 # which keeps its boot files on psboot's ESP, is refused with nothing written while the settings name no ESP; with
 # esp= it makes the one partition, its entry and kernel go on that ESP beside psboot's files, which stay byte for
 # byte, a second one is refused there, and `remove --esp` leaves the ESP's files and the table as they were.
-# Usage: sudo tests/asahi-install-test.sh <psboot-install> <install.conf> <runtime: ghcr.io/<owner>/psboot-install-runtime@sha256:...> <image>
+# Usage: sudo tests/asahi-install-test.sh <psboot-install> <runtime: ghcr.io/<owner>/psboot-install-runtime@sha256:...> <image>
 set -euo pipefail
 BIN="$(realpath "$1")"
-CONF="$(realpath "$2")"
-RUNTIME="$3"
-IMAGE="$4"
+RUNTIME="$2"
+IMAGE="$3"
 LABEL=asahiroot
 NAME="psboot:$LABEL"
 SIZE_GIB=16
@@ -38,6 +37,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$W/m"
+: >"$W/install.conf"
 
 # A Mac's disk as the Asahi installer leaves it with psboot's ESP: the partitions back to back from LBA 6, the ESP
 # ending off a MiB, the recovery's container in the last 64 MiB, the free space between them.
@@ -116,7 +116,7 @@ verify
 kernel_view
 [ "$(wc -l <"$W/entries")" = 4 ]
 
-# psboot's "Install Linux…" settings for this disk; the network is up already.
+# psboot's "Install from bootc" settings for this disk; the network is up already.
 net="$(awk '$2 == "00000000" { print $1; exit }' /proc/net/route)"
 # install BACKEND [SETTING...]: the label and size are $label and $gib.
 label=$LABEL
@@ -124,7 +124,7 @@ gib=$SIZE_GIB
 install() {
     printf '%s\n' "image=$IMAGE" target=free "drive=${LOOP#/dev/}" "drive_size=$(blockdev --getsize64 "$LOOP")" \
         "size_gib=$gib" "label=$label" filesystem=ext4 "backend=$1" "runtime=$RUNTIME" "${@:2}" >"$W/settings"
-    "$BIN" --config "$CONF" auto "LABEL=$label" --settings "$W/settings" --net "${net:-lo}" </dev/null 2>&1 |
+    "$BIN" --config "$W/install.conf" auto "LABEL=$label" --settings "$W/settings" --net "${net:-lo}" </dev/null 2>&1 |
         tee "$W/install.log"
 }
 
@@ -210,7 +210,7 @@ esac
 umount "$W/m"
 
 # Removed again: the table, both copies byte for byte, and the kernel's as before the install.
-"$BIN" --config "$CONF" remove "${LOOP#/dev/}" 4 --name "$NAME" -y </dev/null
+"$BIN" --config "$W/install.conf" remove "${LOOP#/dev/}" 4 --name "$NAME" -y </dev/null
 udevadm settle 2>/dev/null || sleep 1
 entries | diff "$W/entries" -
 header | diff "$W/header" -
@@ -287,7 +287,7 @@ entries | diff "$W/now" -
 kernel_view
 
 # Removed with its entry and kernel: the ESP's files, the table and the kernel's as before.
-"$BIN" --config "$CONF" remove "${LOOP#/dev/}" 4 --name "$NAME" --esp "${LOOP}p3" -y </dev/null
+"$BIN" --config "$W/install.conf" remove "${LOOP#/dev/}" 4 --name "$NAME" --esp "${LOOP}p3" -y </dev/null
 udevadm settle 2>/dev/null || sleep 1
 esp_files removed | diff "$W/esp-files" -
 find "$W/esp-removed.d" -mindepth 1 -type d -empty -printf 'left empty on the ESP: %P\n'
