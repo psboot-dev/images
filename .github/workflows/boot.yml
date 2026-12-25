@@ -79,7 +79,8 @@ jobs:
           if [ "$BACKEND" = convert-usb ] || [ "$BACKEND" = usb ] || [ "$BACKEND" = offline ]; then
             # The USB drive's FAT gets psboot from the image: psboot-ps5's artifact, at the commit psboot-ps5.rev pins.
             artifact="ghcr.io/$owner/psboot-ps5:${rev::12}"
-            image+="-psboot-${rev::12}"
+            # A tag of this job's own: one that another job pushes too would change its digest under the test.
+            image+="-psboot-${rev::12}-$BACKEND"
             if ! skopeo inspect --raw "docker://$image" >/dev/null 2>&1; then
               mkdir -p work/psboot-ps5/usr/lib/psboot
               sudo podman artifact pull "$artifact"
