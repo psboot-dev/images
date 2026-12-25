@@ -303,7 +303,7 @@ This repository's code is [Apache-2.0](LICENSE). What it builds carries the lice
 | psboot-ps5's `rootfs.tar` (psboot, `psboot-ps5`, `ps5-install`, their units) and `psboot.tar` (`psbootctl`, its units) | GPL-2.0-only (its kernel, BusyBox), Apache-2.0, MIT (musl), MPL-2.0 (Rust crates), OFL-1.1 (psboot's fonts) |
 | `ps5-*` bootc images | the base image's, plus `ps5-kernel*`'s, `ps5-platform`'s and psboot-ps5's `rootfs.tar`'s, and the `psboot` package's (rpm bases) or `psboot.tar`'s |
 | `asahi-kernel` image | GPL-2.0-only |
-| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (MIT), U-Boot (GPL-2.0) and psboot (rpm bases: as `rootfs.tar`), fairydust's `tps6598x-core` (GPL-2.0), with the `psboot` package (Apache-2.0, MIT (musl), MPL-2.0 (Rust crates)) |
+| `asahi-*` bootc images | the base image's, plus `asahi-kernel`'s (Debian), and psboot-asahi's m1n1 (GPL-2.0-or-later since 2.0.0), U-Boot (GPL-2.0) and psboot (rpm bases: as `rootfs.tar`), fairydust's `tps6598x-core` (GPL-2.0), with the `psboot` package (Apache-2.0, MIT (musl), MPL-2.0 (Rust crates)) |
 
 The kernel source is named by the kernel image's labels: this repository at `org.opencontainers.image.revision`,
 psboot-ps5 at `dev.psboot.images.psboot-ps5` (its `kernel/`), and the upstream commits
