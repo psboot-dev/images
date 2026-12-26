@@ -6,9 +6,9 @@ name: catalog
 on:
   push:
     branches: [main]
-    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml"]
+    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml", "build/ps5/psboot-ps5.rev"]
   pull_request:
-    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml"]
+    paths: [".github/images.json", "web/index.html", ".github/workflows/catalog.yml", "build/ps5/psboot-ps5.rev"]
   # After images pushed new tags.
   workflow_run:
     workflows: [images]
@@ -54,11 +54,17 @@ jobs:
             echo "::error::skopeo $*: $err"
             exit 1
           }
-          # Only psboot 0.1 reads the catalog, and its PS5 payload takes the boot files by itself: the last ones of
-          # 0.1, with its installer runtime and partitioning tool.
-          runtime=ghcr.io/psboot-dev/psboot-install-runtime@sha256:45b3c0f06eacfbe3cc566c3d180e6120fec18581b69e635693d895586452e039
-          partitioner=ghcr.io/psboot-dev/psboot-partitioner@sha256:b596ab736f99ba7030636b92155a916648e97cd1b6ce55612cfcb6350aa3278a
-          boot_files=ghcr.io/psboot-dev/psboot-ps5@sha256:16879b9a68f887dd95f5977d570f47a71e524e7d7d0bc9113b19ffd1cb2674de
+          # Every list's installer runtime, and blivet-gui for partitioning by hand: psboot's.
+          runtime="$(bash .github/psboot.sh runtime)"
+          partitioner="${runtime%/*}/psboot-partitioner"
+          reg "$RUNNER_TEMP/partitioner" inspect --raw --retry-times 3 "docker://$partitioner:latest"
+          partitioner+="@$(digest "$RUNNER_TEMP/partitioner")"
+          # The PS5 boot files a payload of psboot 0.1 takes (0.2 reads no catalog): the artifact
+          # build/ps5/psboot-ps5.rev pins, by its digest.
+          { read -r p5url _; read -r p5digest; } < build/ps5/psboot-ps5.rev
+          p5owner="${p5url%/*}"
+          boot_files="ghcr.io/$(tr "[:upper:]" "[:lower:]" <<< "${p5owner##*/}")/psboot-ps5@$p5digest"
+          [[ $p5digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::build/ps5/psboot-ps5.rev has no digest"; exit 1; }
           # An images entry's tag is its base's (bazzite:stable -> ps5-bazzite:stable).
           up='def up: .base | sub(".*/"; "") | if test(":") then sub(".*:"; "") else "latest" end;'
           # A per_release entry's releases: the tags its image has that name one, latest and all-digit ones but a date

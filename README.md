@@ -103,7 +103,7 @@ reader needs; nothing is put together from names. `version` is 3 (a reader of an
 
 - `method`: how the list installs. `bootc` (an image installed by bootc) is the only one so far; a list of
   raw disk images would be `disk`, one of root file systems (from kiwi or distrobuilder recipes) `rootfs`;
-- `boot_files` (`ps5`), `runtime` and `partitioner`: psboot 0.1's last, as 0.2 does not read the catalog;
+- `boot_files` (`ps5`): the PS5 boot files that `build/ps5/psboot-ps5.rev` pins, by their digest;
 - `runtime`: psboot's installer runtime, `ghcr.io/<owner>/psboot-install-runtime` by the digest of its index (amd64
   and arm64), in which the installer runs the method;
 - `partitioner`: psboot's `ghcr.io/<owner>/psboot-partitioner` likewise, blivet-gui on a bare screen for partitioning
@@ -118,8 +118,9 @@ A `digest` (`sha256:<hex>`) is the manifest's that the tag named when the catalo
 pushed. It is the digest in the `index.json` of an OCI image layout copied by it (`skopeo copy --preserve-digests
 docker://<image>@<digest> oci:DIR`), which is how an installer finds an image stored for an offline install.
 
-psboot-ps5's payload of 0.1 reads the `ps5` list, and `ps5-install` installs the image picked with the `runtime`. The
-`asahi` list's `runtime` is for psboot 0.1's installer on a Mac ([Apple Silicon](#apple-silicon)).
+psboot 0.2 does not read the catalog. psboot-ps5's payload of 0.1 reads the `ps5` list and starts its `boot_files`,
+whose `ps5-install` installs the image picked with the `runtime`. The `asahi` list's `runtime` is for psboot 0.1's
+installer on a Mac ([Apple Silicon](#apple-silicon)).
 
 ## CI
 
