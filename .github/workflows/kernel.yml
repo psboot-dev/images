@@ -2,7 +2,7 @@ name: kernel
 
 # ps5-kernel(-ogc) and asahi-kernel, compiled only when their "sources" hashes change. Daily runs pick up a new
 # Bazzite (OGC) kernel. The PS5's source is psboot-ps5's kernel/ at build/ps5/psboot-ps5.rev: a bump of that pin
-# compiles only when it changes kernel/source.sh, the pins or the patches there.
+# compiles only when it changes kernel/source.sh, the pins, the patches or ogc/resolve.patch there.
 
 on:
   schedule:
@@ -128,7 +128,8 @@ jobs:
             echo "image=ghcr.io/$owner/ps5-kernel-ogc" >> "$GITHUB_OUTPUT"
             echo "ogc_tag=$ogc" >> "$GITHUB_OUTPUT"
             echo "tag_ref=$ref-${ogc#v}" >> "$GITHUB_OUTPUT"
-            sources+=$'\n'"$(find kernel/ogc -type f | sort)"
+            files+=$'\n'"$k/ogc/resolve.patch"
+            sources+=$'\n'"$(find kernel/ogc -type f | sort)"$'\n'"$k/ogc/resolve.patch"
           else
             echo "image=ghcr.io/$owner/ps5-kernel" >> "$GITHUB_OUTPUT"
             echo "tag_ref=$ref" >> "$GITHUB_OUTPUT"

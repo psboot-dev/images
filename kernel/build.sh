@@ -25,7 +25,7 @@ if [ -z "${STAGING:-}" ]; then
     fragments=("$HERE/bootc.config")
     if [ -n "${OGC_TAG:-}" ]; then
         echo "=== merge into $OGC_TAG ==="
-        "$HERE/ogc/merge.sh" "$W/linux" "$OGC_TAG"
+        "$HERE/ogc/merge.sh" "$W/linux" "$OGC_TAG" "$K/ogc/resolve.patch"
         OGC_COMMIT="$(commit "$W/linux" FETCH_HEAD)"
         # 7.3.5-ogc3.ps5: one "-" only, as it becomes an RPM version.
         { cat "$HERE/ogc/ogc.config"
