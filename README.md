@@ -78,7 +78,7 @@ the display manager, on Arch, Debian and ALT's Onyx.
 | Image | Source and pins |
 |---|---|
 | `ps5-kernel` | [`kernel/build.sh`](kernel/build.sh): the PS5 kernel source of psboot-ps5 at [`build/ps5/psboot-ps5.rev`](build/ps5/psboot-ps5.rev) (its `kernel/source.sh`: Linux stable and ps5-linux-patches at the pins in its `kernel/*.rev`, with its `kernel/patches`) and [`kernel/bootc.config`](kernel/bootc.config), compiled with ps5-linux-image's kernel-builder at its `kernel/ps5-linux-image.rev` |
-| `ps5-kernel-ogc` | the same merged into the OGC tag of the Bazzite base's kernel ([`kernel/ogc/`](kernel/ogc)), for the entries with `"kernel": "ogc"` |
+| `ps5-kernel-ogc` | the same merged into the OGC tag of the Bazzite base's kernel ([`kernel/ogc/`](kernel/ogc), with psboot-ps5's `kernel/ogc/resolve.patch`), for the entries with `"kernel": "ogc"` |
 | `asahi-kernel` | [`kernel/asahi/build.sh`](kernel/asahi/build.sh): Asahi's Linux at [`kernel/asahi/linux.rev`](kernel/asahi/linux.rev), Fedora Asahi Remix's config at [`kernel/asahi/config.rev`](kernel/asahi/config.rev), with [`kernel/asahi/asahi.config`](kernel/asahi/asahi.config) |
 
 Each kernel `.rev` file is a tag and its commit (ps5-linux-image's a commit only); the build fails when the tag

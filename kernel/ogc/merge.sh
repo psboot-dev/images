@@ -1,11 +1,12 @@
 #!/bin/bash
 # A three-way merge: plain patch puts amdgpu display hunks in the wrong place.
-# resolve.patch fixes the known conflicts. Usage: merge.sh <linux> <ogc-tag>
+# Usage: merge.sh <linux> <ogc-tag> <resolve.patch>, the last psboot-ps5's kernel/ogc/resolve.patch, which fixes the
+# known conflicts and changes there with the PS5 patches.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
 L="$1"
 TAG="$2"
+RESOLVE="$(realpath "$3")"
 OGC_REPO="${OGC_REPO:-https://github.com/OpenGamingCollective/linux.git}"
 
 g() { git -C "$L" -c user.name=psboot -c user.email=psboot@localhost "$@"; }
@@ -23,7 +24,7 @@ g branch -f ps5-linux-patches "$ps5"
 if ! g -c merge.conflictStyle=merge merge -q --no-edit ps5-linux-patches; then
     left="$(g diff --name-only --diff-filter=U)"
     [ -n "$left" ] || exit 1
-    if ! (cd "$L" && patch -p1 -F0 -s --no-backup-if-mismatch -r - < "$HERE/resolve.patch"); then
+    if ! (cd "$L" && patch -p1 -F0 -s --no-backup-if-mismatch -r - < "$RESOLVE"); then
         echo "ogc: resolve.patch does not fit the conflicts in:" >&2
         echo "$left" >&2
         exit 1
