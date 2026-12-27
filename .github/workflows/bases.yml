@@ -1,14 +1,16 @@
 name: bases
 
-# Base images made here: each `FROM ... AS <name>` stage of bases/<dir>/Containerfile becomes
-# ghcr.io/<owner>/<name>-bootc:<tag> for amd64 and arm64. On main images runs this first, nightly and after a push
-# that changes it, and builds the entries on them after; a pull request's images build makes its base itself. Pushed
-# and signed from main only.
+# Each `FROM ... AS <name>` stage of bases/<dir>/Containerfile (but `_<name>`) becomes ghcr.io/<owner>/<name>-bootc:<tag>
+# for amd64 and arm64, pushed and signed from main only.
 
 on:
-  workflow_call:
-  # Every pull request, so bases-ok can be a required check; changes skips the rest.
+  schedule:
+    - cron: "0 0 * * *"
+  push:
+    branches: [main]
+    paths: ["bases/**", .github/workflows/bases.yml]
   pull_request:
+    paths: ["bases/**", .github/workflows/bases.yml]
   workflow_dispatch:
 
 concurrency:
@@ -19,17 +21,7 @@ permissions:
   contents: read
 
 jobs:
-  changes:
-    uses: ./.github/workflows/changes.yml
-    permissions:
-      contents: read
-      pull-requests: read
-    with:
-      paths: bases/*|.github/workflows/changes.yml|.github/changes.sh|.github/workflows/bases.yml
-
   build:
-    needs: changes
-    if: needs.changes.outputs.run == 'true'
     name: ${{ matrix.dir }}:${{ matrix.tag }} ${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     # A build takes 20 to 40 minutes; a hung download should not hold the runner for six hours.
@@ -122,15 +114,3 @@ jobs:
             cosign sign --yes --new-bundle-format=false --use-signing-config=false \
               --registry-username "$GITHUB_ACTOR" --registry-password "$GITHUB_TOKEN" "$image@$(cat "$RUNNER_TEMP/digest")"
           done
-
-  # !cancelled(): a superseded run ends cancelled, not failed.
-  bases-ok:
-    if: ${{ !cancelled() }}
-    needs: [changes, build, manifest]
-    runs-on: ubuntu-26.04
-    steps:
-      - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "$RESULTS"
-          ! grep -qE 'failure|cancelled' <<<"$RESULTS"
